@@ -173,9 +173,15 @@ impl App {
         let dir = self.last_dir.clone();
         let ctx = self.ctx.clone();
         thread::spawn(move || {
+            // Portal filters are case-sensitive globs, so `*.jpg` alone would
+            // hide `photo.JPG`; list both cases. "All files" is a fallback for
+            // anything else (unsupported picks are skipped and reported).
+            let extensions: Vec<String> =
+                IMAGE_EXTENSIONS.iter().flat_map(|e| [e.to_string(), e.to_uppercase()]).collect();
             let mut dialog = rfd::FileDialog::new()
                 .set_title("Add images")
-                .add_filter("Images", IMAGE_EXTENSIONS);
+                .add_filter("Images", &extensions)
+                .add_filter("All files", &["*"]);
             if let Some(dir) = dir {
                 dialog = dialog.set_directory(dir);
             }
