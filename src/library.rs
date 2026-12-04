@@ -12,12 +12,24 @@ use crate::{Error, Result, tagfile, thumbs};
 /// File extensions recognised as images (lowercase).
 pub const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff"];
 
-/// An image found by [`Library::scan`] that isn't in the library yet.
+/// An image found by [`Library::scan`] or [`Library::candidates`] that isn't
+/// in the library yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanCandidate {
     pub path: PathBuf,
     /// Tags from the image's `.tag` file, if it has one.
     pub tags: Option<Vec<String>>,
+}
+
+/// Result of [`Library::candidates`].
+#[derive(Debug, Default)]
+pub struct Candidates {
+    /// Images not in the library yet.
+    pub candidates: Vec<ScanCandidate>,
+    /// Images already in the library.
+    pub known: Vec<PathBuf>,
+    /// Missing files and files that aren't supported images.
+    pub unsupported: Vec<PathBuf>,
 }
 
 pub struct Library {
@@ -94,19 +106,29 @@ impl Library {
         let mut found = Vec::new();
         self.scan_dir(&dir, recursive, &mut found)?;
         found.sort();
+        Ok(self.candidates(&found)?.candidates)
+    }
 
-        let mut candidates = Vec::new();
-        for path in found {
-            if self.db.image_by_path(&path)?.is_some() {
-                continue;
+    /// Sorts explicitly chosen files (e.g. from a file picker) into new
+    /// images, with tags pre-filled from their `.tag` files, and the rest.
+    /// Order is preserved; duplicates are dropped.
+    pub fn candidates(&mut self, paths: &[PathBuf]) -> Result<Candidates> {
+        let mut out = Candidates::default();
+        for path in paths {
+            let path = std::path::absolute(path)?;
+            if !path.is_file() || !is_image(&path) {
+                out.unsupported.push(path);
+            } else if self.db.image_by_path(&path)?.is_some() {
+                out.known.push(path);
+            } else if !out.candidates.iter().any(|c| c.path == path) {
+                let tags = tagfile::read(&path).unwrap_or_else(|e| {
+                    self.warn(&tagfile::tag_file_path(&path), e);
+                    None
+                });
+                out.candidates.push(ScanCandidate { path, tags });
             }
-            let tags = tagfile::read(&path).unwrap_or_else(|e| {
-                self.warn(&tagfile::tag_file_path(&path), e);
-                None
-            });
-            candidates.push(ScanCandidate { path, tags });
         }
-        Ok(candidates)
+        Ok(out)
     }
 
     fn scan_dir(&mut self, dir: &Path, recursive: bool, found: &mut Vec<PathBuf>) -> Result<()> {
@@ -205,6 +227,24 @@ mod tests {
         let y = lib.db().tag_by_name("y").unwrap().unwrap();
         lib.move_tag(y.id, "ex").unwrap();
         assert_eq!(tag_file(&b), "ex\n");
+    }
+
+    #[test]
+    fn candidates_sorts_picked_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let known = image_file(root, "known.png");
+        let new = image_file(root, "new.png");
+        tagfile::write(&new, &["t"]).unwrap();
+        fs::write(root.join("notes.txt"), "").unwrap();
+
+        let mut lib = library(root);
+        lib.add_image(&known, &["k"]).unwrap();
+        let picked = [new.clone(), known.clone(), root.join("notes.txt"), root.join("gone.png"), new.clone()];
+        let c = lib.candidates(&picked).unwrap();
+        assert_eq!(c.candidates, [ScanCandidate { path: new, tags: Some(vec!["t".into()]) }]);
+        assert_eq!(c.known, [known]);
+        assert_eq!(c.unsupported, [root.join("notes.txt"), root.join("gone.png")]);
     }
 
     #[test]

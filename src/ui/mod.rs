@@ -10,12 +10,14 @@ mod thumbnails;
 mod viewer;
 
 use std::collections::VecDeque;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Key, Modifiers};
 use tagallery::db::ImageId;
 use tagallery::gallery::Gallery;
-use tagallery::library::{Library, ScanCandidate};
+use tagallery::library::{IMAGE_EXTENSIONS, Library, ScanCandidate};
 use tagallery::tag_editor::TagEditor;
 
 use sidebar::Sidebar;
@@ -65,6 +67,7 @@ struct EditTags {
 const OVERLAY_SECONDS: f32 = 2.0;
 
 pub struct App {
+    ctx: egui::Context,
     db_path: PathBuf,
     library: Library,
     gallery: Gallery,
@@ -74,6 +77,10 @@ pub struct App {
     adding: Option<AddQueue>,
     editing: Option<EditTags>,
     tool: Option<ToolDialog>,
+    /// Pending native file dialog (runs on its own thread).
+    picker: Option<Receiver<Option<Vec<PathBuf>>>>,
+    /// Directory the file dialog starts in (last one used).
+    last_dir: Option<PathBuf>,
     /// Tag names of the image open in full view (cached per image).
     open_tags: Option<(ImageId, Vec<String>)>,
     /// Grid index of the last image viewed in full, to highlight it.
@@ -93,6 +100,7 @@ impl App {
     ) -> anyhow::Result<Self> {
         let ctx = &cc.egui_ctx;
         Ok(Self {
+            ctx: ctx.clone(),
             db_path,
             gallery: Gallery::new(library.db())?,
             library,
@@ -102,6 +110,8 @@ impl App {
             adding: AddQueue::new(to_add.into()),
             editing: None,
             tool: None,
+            picker: None,
+            last_dir: None,
             open_tags: None,
             last_viewed: None,
             reveal: false,
@@ -140,6 +150,10 @@ impl App {
                 self.tool = self.report(dialog);
                 return;
             }
+            sidebar::Action::AddImages => {
+                self.open_picker();
+                return;
+            }
             sidebar::Action::MoveImages => {
                 let dialog = ToolDialog::new(ToolKind::Move, db, None);
                 self.tool = self.report(dialog);
@@ -148,6 +162,59 @@ impl App {
         };
         self.last_viewed = None;
         self.report(result);
+    }
+
+    /// Opens the native file dialog without blocking the UI.
+    fn open_picker(&mut self) {
+        if self.picker.is_some() {
+            return; // already open
+        }
+        let (tx, rx) = mpsc::channel();
+        let dir = self.last_dir.clone();
+        let ctx = self.ctx.clone();
+        thread::spawn(move || {
+            let mut dialog = rfd::FileDialog::new()
+                .set_title("Add images")
+                .add_filter("Images", IMAGE_EXTENSIONS);
+            if let Some(dir) = dir {
+                dialog = dialog.set_directory(dir);
+            }
+            let _ = tx.send(dialog.pick_files());
+            ctx.request_repaint();
+        });
+        self.picker = Some(rx);
+        self.status = Some("Choosing images…".into());
+    }
+
+    fn poll_picker(&mut self) {
+        let Some(rx) = &self.picker else { return };
+        let picked = match rx.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => {
+                self.picker = None;
+                self.status = Some("Error: the file dialog failed to open.".into());
+                return;
+            }
+            Ok(picked) => picked,
+        };
+        self.picker = None;
+        self.status = None;
+        let Some(paths) = picked.filter(|p| !p.is_empty()) else { return };
+        self.last_dir = paths[0].parent().map(Path::to_path_buf);
+
+        let result = self.library.candidates(&paths);
+        let Some(sorted) = self.report(result) else { return };
+        let mut notes = Vec::new();
+        if !sorted.known.is_empty() {
+            notes.push(format!("{} already in the library", sorted.known.len()));
+        }
+        if !sorted.unsupported.is_empty() {
+            notes.push(format!("{} not a supported image", sorted.unsupported.len()));
+        }
+        if !notes.is_empty() {
+            self.status = Some(format!("Skipped: {}.", notes.join(", ")));
+        }
+        self.adding = AddQueue::new(sorted.candidates.into());
     }
 
     fn tool_ui(&mut self, ctx: &egui::Context) {
@@ -397,6 +464,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.thumbs.begin_frame(&ctx);
         self.viewer.begin_frame(&ctx);
+        self.poll_picker();
 
         if self.gallery.selected().is_some() {
             self.full_view_ui(ui);

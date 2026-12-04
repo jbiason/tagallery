@@ -15,6 +15,7 @@ pub enum Action {
     /// Open the rename dialog, optionally with a tag preselected.
     Rename(Option<TagId>),
     MoveImages,
+    AddImages,
 }
 
 #[derive(Default)]
@@ -78,6 +79,9 @@ impl Sidebar {
         // list takes only the remaining space.
         egui::Panel::bottom("sidebar-actions").show(ui, |ui| {
             ui.add_space(4.0);
+            if ui.button("Add images…").clicked() {
+                action = Some(Action::AddImages);
+            }
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Rename tag…").clicked() {
                     action = Some(Action::Rename(None));
