@@ -4,6 +4,7 @@
 pub mod db;
 pub mod gallery;
 pub mod library;
+pub mod picture;
 pub mod tag_editor;
 pub mod tagfile;
 pub mod thumbs;

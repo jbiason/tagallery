@@ -74,8 +74,9 @@ pub fn generate(image: &Path) -> Result<DynamicImage> {
 }
 
 fn decode(path: &Path) -> Result<DynamicImage> {
-    // Guess from content, not extension: files are often misnamed.
-    Ok(image::ImageReader::open(path)?.with_guessed_format()?.decode()?)
+    // Format is guessed from content (files are often misnamed) and EXIF
+    // orientation applied, so phone photos aren't sideways.
+    crate::picture::decode_oriented(path)
 }
 
 fn write(thumb: &DynamicImage, thumb_path: &Path, original: &Path) -> Result<()> {

@@ -2,14 +2,17 @@
 //! module only renders it and translates input into core calls.
 
 mod grid;
+mod loader;
 mod sidebar;
 mod tag_dialog;
 mod thumbnails;
+mod viewer;
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use eframe::egui;
+use eframe::egui::{self, Key, Modifiers};
+use tagallery::db::ImageId;
 use tagallery::gallery::Gallery;
 use tagallery::library::{Library, ScanCandidate};
 use tagallery::tag_editor::TagEditor;
@@ -17,6 +20,7 @@ use tagallery::tag_editor::TagEditor;
 use sidebar::Sidebar;
 use tag_dialog::{Outcome, TagDialog};
 use thumbnails::ThumbnailCache;
+use viewer::Viewer;
 
 /// Images waiting to be added, each asked for tags in turn.
 struct AddQueue {
@@ -48,13 +52,31 @@ impl AddQueue {
     }
 }
 
+/// Editing the tags of the image opened in full view.
+struct EditTags {
+    image: ImageId,
+    path: PathBuf,
+    dialog: TagDialog,
+}
+
+/// Seconds the full-view info bar stays visible after the mouse moves.
+const OVERLAY_SECONDS: f32 = 2.0;
+
 pub struct App {
     db_path: PathBuf,
     library: Library,
     gallery: Gallery,
     thumbs: ThumbnailCache,
+    viewer: Viewer,
     sidebar: Sidebar,
     adding: Option<AddQueue>,
+    editing: Option<EditTags>,
+    /// Tag names of the image open in full view (cached per image).
+    open_tags: Option<(ImageId, Vec<String>)>,
+    /// Grid index of the last image viewed in full, to highlight it.
+    last_viewed: Option<usize>,
+    /// Scroll the grid to `last_viewed` on the next frame.
+    reveal: bool,
     /// Last message for the status bar (errors, warnings, results).
     status: Option<String>,
 }
@@ -66,10 +88,25 @@ impl App {
         library: Library,
         to_add: Vec<ScanCandidate>,
     ) -> anyhow::Result<Self> {
-        let gallery = Gallery::new(library.db())?;
-        let thumbs = ThumbnailCache::new(&cc.egui_ctx);
-        let adding = AddQueue::new(to_add.into());
-        Ok(Self { db_path, library, gallery, thumbs, sidebar: Sidebar::default(), adding, status: None })
+        let ctx = &cc.egui_ctx;
+        Ok(Self {
+            db_path,
+            gallery: Gallery::new(library.db())?,
+            library,
+            thumbs: ThumbnailCache::new(ctx),
+            viewer: Viewer::new(ctx),
+            sidebar: Sidebar::default(),
+            adding: AddQueue::new(to_add.into()),
+            editing: None,
+            open_tags: None,
+            last_viewed: None,
+            reveal: false,
+            status: None,
+        })
+    }
+
+    fn dialog_open(&self) -> bool {
+        self.adding.is_some() || self.editing.is_some()
     }
 
     fn report<T>(&mut self, result: tagallery::Result<T>) -> Option<T> {
@@ -95,7 +132,187 @@ impl App {
             sidebar::Action::Remove(tag) => self.gallery.remove_filter(db, tag),
             sidebar::Action::Clear => self.gallery.clear_filter(db),
         };
+        self.last_viewed = None;
         self.report(result);
+    }
+
+    // -------------------------------------------------------------- grid
+
+    fn grid_ui(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::top("status").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let n = self.gallery.images().len();
+                ui.label(format!("{n} image{}", if n == 1 { "" } else { "s" }));
+                if let Some(status) = &self.status {
+                    ui.separator();
+                    ui.label(status);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.weak(self.db_path.display().to_string());
+                });
+            });
+        });
+
+        let action = egui::Panel::right("filter")
+            .resizable(true)
+            .default_size(240.0)
+            .size_range(160.0..=480.0)
+            .show(ui, |ui| {
+                let shortcuts = !self.dialog_open();
+                self.sidebar.show(ui, &self.gallery, shortcuts)
+            })
+            .inner;
+        if let Some(action) = action {
+            self.apply_filter(action);
+        }
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            if self.gallery.images().is_empty() {
+                let text = if self.gallery.filter().is_empty() {
+                    "The library is empty."
+                } else {
+                    "No images match the filter."
+                };
+                ui.centered_and_justified(|ui| ui.weak(text));
+                return;
+            }
+            let filter: Vec<_> = self.gallery.filter().iter().map(|t| t.id).collect();
+            let view = grid::View { highlight: self.last_viewed, reveal: std::mem::take(&mut self.reveal) };
+            if let Some(index) = grid::show(ui, &filter, self.gallery.images(), &view, &mut self.thumbs) {
+                self.gallery.open(index);
+            }
+        });
+    }
+
+    // --------------------------------------------------------- full view
+
+    fn full_view_ui(&mut self, ui: &mut egui::Ui) {
+        let Some(index) = self.gallery.selected_index() else { return };
+        let images = self.gallery.images();
+        let path = images[index].path.clone();
+        let neighbours: Vec<&Path> = [index.checked_sub(1), Some(index + 1)]
+            .into_iter()
+            .flatten()
+            .filter_map(|i| images.get(i).map(|img| img.path.as_path()))
+            .collect();
+        self.viewer.focus(ui.ctx(), &path, &neighbours);
+
+        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+            self.viewer.show(ui, &path, &mut self.thumbs);
+            self.overlay(ui, index);
+        });
+
+        if !self.dialog_open() {
+            self.full_view_keys(ui.ctx());
+        }
+    }
+
+    fn full_view_keys(&mut self, ctx: &egui::Context) {
+        let pressed = |key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+        if pressed(Key::ArrowRight) {
+            self.gallery.next();
+        }
+        if pressed(Key::ArrowLeft) {
+            self.gallery.previous();
+        }
+        if pressed(Key::Home) {
+            self.gallery.open(0);
+        }
+        if pressed(Key::End) {
+            self.gallery.open(self.gallery.images().len().saturating_sub(1));
+        }
+        if pressed(Key::F11) {
+            let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fullscreen));
+        }
+        if pressed(Key::E) {
+            // The key also arrives as a text event; drop it so the dialog's
+            // freshly focused text box doesn't start with an "e".
+            ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
+            self.start_editing();
+        }
+        if pressed(Key::Escape) {
+            self.close_full_view();
+        }
+    }
+
+    fn close_full_view(&mut self) {
+        self.last_viewed = self.gallery.selected_index();
+        self.reveal = true;
+        self.gallery.close();
+        self.viewer.clear();
+    }
+
+    /// Bottom info bar, shown while the mouse moves.
+    fn overlay(&mut self, ui: &mut egui::Ui, index: usize) {
+        let idle = ui.input(|i| i.pointer.time_since_last_movement());
+        if idle > OVERLAY_SECONDS && !self.dialog_open() {
+            return;
+        }
+        ui.ctx().request_repaint_after_secs(OVERLAY_SECONDS - idle + 0.05);
+
+        let image = &self.gallery.images()[index];
+        let (id, name) = (image.id, image.path.file_name().unwrap_or_default().to_string_lossy().into_owned());
+        let total = self.gallery.images().len();
+        let tags = self.tags_of(id).join(", ");
+
+        let rect = ui.max_rect();
+        let bar = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - 32.0), rect.max);
+        let painter = ui.painter();
+        painter.rect_filled(bar, 0.0, egui::Color32::from_black_alpha(170));
+        let font = egui::FontId::proportional(14.0);
+        let left = format!("{name}   {}/{total}   {}", index + 1, if tags.is_empty() { "(no tags)" } else { &tags });
+        painter.text(bar.left_center() + egui::vec2(12.0, 0.0), egui::Align2::LEFT_CENTER, left, font.clone(), egui::Color32::WHITE);
+        painter.text(
+            bar.right_center() - egui::vec2(12.0, 0.0),
+            egui::Align2::RIGHT_CENTER,
+            "← → navigate · E edit tags · F11 fullscreen · Esc back",
+            font,
+            egui::Color32::GRAY,
+        );
+    }
+
+    fn tags_of(&mut self, id: ImageId) -> &[String] {
+        if self.open_tags.as_ref().is_none_or(|(cached, _)| *cached != id) {
+            let tags = self.library.db().tags_of(id).unwrap_or_default();
+            self.open_tags = Some((id, tags.into_iter().map(|t| t.name).collect()));
+        }
+        &self.open_tags.as_ref().expect("just set").1
+    }
+
+    // ----------------------------------------------------------- dialogs
+
+    fn start_editing(&mut self) {
+        let Some(image) = self.gallery.selected().cloned() else { return };
+        let tags = self.tags_of(image.id).to_vec();
+        let dialog = TagDialog::new("Edit tags".into(), TagEditor::new(tags), false);
+        self.editing = Some(EditTags { image: image.id, path: image.path, dialog });
+    }
+
+    fn editing_ui(&mut self, ctx: &egui::Context) {
+        let Some(edit) = &mut self.editing else { return };
+        match edit.dialog.show(ctx, &edit.path, self.library.db(), &mut self.thumbs) {
+            Outcome::Pending => return,
+            Outcome::Save => {
+                let image = edit.image;
+                let tags = edit.dialog.editor.tags().to_vec();
+                let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+                let result = self.library.set_tags(image, &tags);
+                if self.report(result).is_none() {
+                    return; // keep the dialog open so the error can be read
+                }
+                self.open_tags = None;
+                // The image may no longer match the filter: the gallery then
+                // moves to its neighbour (or back to the grid if none is left).
+                let refreshed = self.gallery.refresh(self.library.db());
+                self.report(refreshed);
+                if self.gallery.selected().is_none() {
+                    self.viewer.clear();
+                }
+            }
+            Outcome::Skip | Outcome::Cancel => {}
+        }
+        self.editing = None;
     }
 
     fn adding_ui(&mut self, ctx: &egui::Context) {
@@ -135,52 +352,17 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.thumbs.begin_frame(ui.ctx());
+        let ctx = ui.ctx().clone();
+        self.thumbs.begin_frame(&ctx);
+        self.viewer.begin_frame(&ctx);
 
-        egui::Panel::top("status").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let n = self.gallery.images().len();
-                ui.label(format!("{n} image{}", if n == 1 { "" } else { "s" }));
-                if let Some(status) = &self.status {
-                    ui.separator();
-                    ui.label(status);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.weak(self.db_path.display().to_string());
-                });
-            });
-        });
-
-        let action = egui::Panel::right("filter")
-            .resizable(true)
-            .default_size(240.0)
-            .size_range(160.0..=480.0)
-            .show(ui, |ui| {
-                let shortcuts = self.adding.is_none();
-                self.sidebar.show(ui, &self.gallery, shortcuts)
-            })
-            .inner;
-        if let Some(action) = action {
-            self.apply_filter(action);
+        if self.gallery.selected().is_some() {
+            self.full_view_ui(ui);
+        } else {
+            self.grid_ui(ui);
         }
 
-        egui::CentralPanel::default().show(ui, |ui| {
-            if self.gallery.images().is_empty() {
-                let text = if self.gallery.filter().is_empty() {
-                    "The library is empty."
-                } else {
-                    "No images match the filter."
-                };
-                ui.centered_and_justified(|ui| ui.weak(text));
-                return;
-            }
-            let filter: Vec<_> = self.gallery.filter().iter().map(|t| t.id).collect();
-            if let Some(index) = grid::show(ui, &filter, self.gallery.images(), &mut self.thumbs) {
-                // Full view comes next; for now just record the selection.
-                self.gallery.open(index);
-            }
-        });
-
-        self.adding_ui(&ui.ctx().clone());
+        self.adding_ui(&ctx);
+        self.editing_ui(&ctx);
     }
 }

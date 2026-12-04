@@ -13,6 +13,13 @@ const MIN_CELL: f32 = 160.0;
 const GAP: f32 = 8.0;
 const ROUNDING: f32 = 4.0;
 
+pub struct View {
+    /// Image to outline (e.g. the last one viewed in full).
+    pub highlight: Option<usize>,
+    /// Scroll so `highlight` is centred.
+    pub reveal: bool,
+}
+
 /// Draws the grid. Returns the index of a clicked image, if any.
 /// `scroll_key` identifies the current view (e.g. the active filter) so each
 /// one keeps its own scroll position.
@@ -20,6 +27,7 @@ pub fn show(
     ui: &mut egui::Ui,
     scroll_key: impl std::hash::Hash + std::fmt::Debug,
     images: &[Image],
+    view: &View,
     thumbs: &mut ThumbnailCache,
 ) -> Option<usize> {
     let width = ui.available_width();
@@ -29,13 +37,21 @@ pub fn show(
     let mut clicked = None;
 
     ui.spacing_mut().item_spacing = vec2(GAP, GAP);
-    egui::ScrollArea::vertical().id_salt(scroll_key).auto_shrink(false).show_rows(ui, cell, rows, |ui, visible| {
+    let mut area = egui::ScrollArea::vertical().id_salt(scroll_key).auto_shrink(false);
+    if view.reveal
+        && let Some(index) = view.highlight
+    {
+        let row_top = (index / columns) as f32 * (cell + GAP);
+        area = area.vertical_scroll_offset((row_top - (ui.available_height() - cell) / 2.0).max(0.0));
+    }
+    area.show_rows(ui, cell, rows, |ui, visible| {
         for row in visible {
             ui.horizontal(|ui| {
                 let start = row * columns;
                 let end = (start + columns).min(images.len());
                 for (index, image) in images[start..end].iter().enumerate() {
-                    if cell_ui(ui, image, cell, thumbs).clicked() {
+                    let highlighted = view.highlight == Some(start + index);
+                    if cell_ui(ui, image, cell, highlighted, thumbs).clicked() {
                         clicked = Some(start + index);
                     }
                 }
@@ -45,7 +61,13 @@ pub fn show(
     clicked
 }
 
-fn cell_ui(ui: &mut egui::Ui, image: &Image, side: f32, thumbs: &mut ThumbnailCache) -> egui::Response {
+fn cell_ui(
+    ui: &mut egui::Ui,
+    image: &Image,
+    side: f32,
+    highlighted: bool,
+    thumbs: &mut ThumbnailCache,
+) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::click());
     if !ui.is_rect_visible(rect) {
         return response;
@@ -78,8 +100,9 @@ fn cell_ui(ui: &mut egui::Ui, image: &Image, side: f32, thumbs: &mut ThumbnailCa
         }
     }
 
-    if response.hovered() {
-        let stroke = Stroke::new(2.0, ui.visuals().selection.stroke.color);
+    if response.hovered() || highlighted {
+        let width = if highlighted { 3.0 } else { 2.0 };
+        let stroke = Stroke::new(width, ui.visuals().selection.stroke.color);
         painter.rect_stroke(rect, ROUNDING, stroke, StrokeKind::Inside);
     }
 
