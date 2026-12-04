@@ -2,6 +2,7 @@
 //! module only renders it and translates input into core calls.
 
 mod grid;
+mod sidebar;
 mod tag_dialog;
 mod thumbnails;
 
@@ -13,6 +14,7 @@ use tagallery::gallery::Gallery;
 use tagallery::library::{Library, ScanCandidate};
 use tagallery::tag_editor::TagEditor;
 
+use sidebar::Sidebar;
 use tag_dialog::{Outcome, TagDialog};
 use thumbnails::ThumbnailCache;
 
@@ -51,6 +53,7 @@ pub struct App {
     library: Library,
     gallery: Gallery,
     thumbs: ThumbnailCache,
+    sidebar: Sidebar,
     adding: Option<AddQueue>,
     /// Last message for the status bar (errors, warnings, results).
     status: Option<String>,
@@ -66,7 +69,7 @@ impl App {
         let gallery = Gallery::new(library.db())?;
         let thumbs = ThumbnailCache::new(&cc.egui_ctx);
         let adding = AddQueue::new(to_add.into());
-        Ok(Self { db_path, library, gallery, thumbs, adding, status: None })
+        Ok(Self { db_path, library, gallery, thumbs, sidebar: Sidebar::default(), adding, status: None })
     }
 
     fn report<T>(&mut self, result: tagallery::Result<T>) -> Option<T> {
@@ -83,6 +86,16 @@ impl App {
                 None
             }
         }
+    }
+
+    fn apply_filter(&mut self, action: sidebar::Action) {
+        let db = self.library.db();
+        let result = match action {
+            sidebar::Action::Add(tag) => self.gallery.add_filter(db, tag),
+            sidebar::Action::Remove(tag) => self.gallery.remove_filter(db, tag),
+            sidebar::Action::Clear => self.gallery.clear_filter(db),
+        };
+        self.report(result);
     }
 
     fn adding_ui(&mut self, ctx: &egui::Context) {
@@ -138,12 +151,31 @@ impl eframe::App for App {
             });
         });
 
+        let action = egui::Panel::right("filter")
+            .resizable(true)
+            .default_size(240.0)
+            .size_range(160.0..=480.0)
+            .show(ui, |ui| {
+                let shortcuts = self.adding.is_none();
+                self.sidebar.show(ui, &self.gallery, shortcuts)
+            })
+            .inner;
+        if let Some(action) = action {
+            self.apply_filter(action);
+        }
+
         egui::CentralPanel::default().show(ui, |ui| {
             if self.gallery.images().is_empty() {
-                ui.centered_and_justified(|ui| ui.weak("The library is empty."));
+                let text = if self.gallery.filter().is_empty() {
+                    "The library is empty."
+                } else {
+                    "No images match the filter."
+                };
+                ui.centered_and_justified(|ui| ui.weak(text));
                 return;
             }
-            if let Some(index) = grid::show(ui, self.gallery.images(), &mut self.thumbs) {
+            let filter: Vec<_> = self.gallery.filter().iter().map(|t| t.id).collect();
+            if let Some(index) = grid::show(ui, &filter, self.gallery.images(), &mut self.thumbs) {
                 // Full view comes next; for now just record the selection.
                 self.gallery.open(index);
             }

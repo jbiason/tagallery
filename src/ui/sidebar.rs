@@ -1,0 +1,101 @@
+//! Right-hand filter sidebar: active filter tags, a search box, and the list
+//! of related tags (every tag when no filter is active) to narrow it down.
+//!
+//! Keys: Ctrl+F focuses the search box; Enter adds the first match; Esc
+//! clears the search.
+
+use eframe::egui::{self, Id, Key, Modifiers, RichText};
+use tagallery::db::{Tag, TagId};
+use tagallery::gallery::Gallery;
+
+pub enum Action {
+    Add(Tag),
+    Remove(TagId),
+    Clear,
+}
+
+#[derive(Default)]
+pub struct Sidebar {
+    query: String,
+}
+
+impl Sidebar {
+    /// Draws the sidebar contents; the caller applies the returned action.
+    /// `shortcuts` is false while something else (e.g. a dialog) owns the
+    /// keyboard.
+    pub fn show(&mut self, ui: &mut egui::Ui, gallery: &Gallery, shortcuts: bool) -> Option<Action> {
+        let mut action = None;
+
+        ui.horizontal(|ui| {
+            ui.heading("Filter");
+            if !gallery.filter().is_empty() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("Clear").clicked() {
+                        action = Some(Action::Clear);
+                    }
+                });
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            if gallery.filter().is_empty() {
+                ui.weak("Showing all images.");
+            }
+            for tag in gallery.filter() {
+                let chip = egui::Button::new(format!("{}  ✕", tag.name)).selected(true);
+                if ui.add(chip).on_hover_text("Remove from filter").clicked() {
+                    action = Some(Action::Remove(tag.id));
+                }
+            }
+        });
+        ui.add_space(6.0);
+
+        let search_id = Id::unique("sidebar-search");
+        if shortcuts && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
+            ui.memory_mut(|m| m.request_focus(search_id));
+        }
+        let matches = gallery.related_matching(&self.query);
+        let search = ui.add(
+            egui::TextEdit::singleline(&mut self.query)
+                .id(search_id)
+                .hint_text("Search tags (Ctrl+F)")
+                .desired_width(f32::INFINITY),
+        );
+        if search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+            if let Some(first) = matches.first() {
+                action = Some(Action::Add(first.tag.clone()));
+            }
+            search.request_focus();
+        }
+        if search.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+            self.query.clear();
+        }
+        ui.add_space(4.0);
+
+        let heading = if gallery.filter().is_empty() { "All tags" } else { "Related tags" };
+        ui.label(RichText::new(heading).strong());
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            if matches.is_empty() {
+                ui.weak(if self.query.trim().is_empty() { "No more tags." } else { "No matching tags." });
+            }
+            for tc in &matches {
+                let row = ui.horizontal(|ui| {
+                    let label = ui.add(egui::Button::selectable(false, &tc.tag.name).truncate());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.weak(tc.count.to_string());
+                    });
+                    label
+                });
+                let hover = format!("Add to filter ({} image{})", tc.count, if tc.count == 1 { "" } else { "s" });
+                if row.inner.on_hover_text(hover).clicked() {
+                    action = Some(Action::Add(tc.tag.clone()));
+                }
+            }
+        });
+
+        // Adding a tag usually means the search is done.
+        if matches!(action, Some(Action::Add(_))) {
+            self.query.clear();
+        }
+        action
+    }
+}

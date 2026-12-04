@@ -14,7 +14,14 @@ const GAP: f32 = 8.0;
 const ROUNDING: f32 = 4.0;
 
 /// Draws the grid. Returns the index of a clicked image, if any.
-pub fn show(ui: &mut egui::Ui, images: &[Image], thumbs: &mut ThumbnailCache) -> Option<usize> {
+/// `scroll_key` identifies the current view (e.g. the active filter) so each
+/// one keeps its own scroll position.
+pub fn show(
+    ui: &mut egui::Ui,
+    scroll_key: impl std::hash::Hash + std::fmt::Debug,
+    images: &[Image],
+    thumbs: &mut ThumbnailCache,
+) -> Option<usize> {
     let width = ui.available_width();
     let columns = (((width + GAP) / (MIN_CELL + GAP)).floor() as usize).max(1);
     let cell = ((width - GAP * (columns - 1) as f32) / columns as f32).floor();
@@ -22,7 +29,7 @@ pub fn show(ui: &mut egui::Ui, images: &[Image], thumbs: &mut ThumbnailCache) ->
     let mut clicked = None;
 
     ui.spacing_mut().item_spacing = vec2(GAP, GAP);
-    egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, cell, rows, |ui, visible| {
+    egui::ScrollArea::vertical().id_salt(scroll_key).auto_shrink(false).show_rows(ui, cell, rows, |ui, visible| {
         for row in visible {
             ui.horizontal(|ui| {
                 let start = row * columns;

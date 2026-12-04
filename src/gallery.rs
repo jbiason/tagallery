@@ -33,6 +33,24 @@ impl Gallery {
         &self.related
     }
 
+    /// Related tags whose name contains `query` (case-insensitive), names
+    /// starting with it first; otherwise in [`Self::related`] order.
+    pub fn related_matching(&self, query: &str) -> Vec<&TagCount> {
+        let query = query.trim().to_lowercase();
+        let mut prefix = Vec::new();
+        let mut inner = Vec::new();
+        for tc in &self.related {
+            let name = tc.tag.name.to_lowercase();
+            if name.starts_with(&query) {
+                prefix.push(tc);
+            } else if name.contains(&query) {
+                inner.push(tc);
+            }
+        }
+        prefix.extend(inner);
+        prefix
+    }
+
     pub fn selected_index(&self) -> Option<usize> {
         self.selected
     }
@@ -177,6 +195,18 @@ mod tests {
         assert_eq!(related, ["x"]);
         g.remove_filter(&db, tag(&db, "y").id).unwrap();
         assert_eq!(g.images().len(), 4);
+    }
+
+    #[test]
+    fn related_matching_prefers_prefix() {
+        let mut db = Database::open_in_memory().unwrap();
+        db.add_image(Path::new("/1"), &["sunset", "sun"]).unwrap();
+        db.add_image(Path::new("/2"), &["sunset", "beach"]).unwrap();
+        db.add_image(Path::new("/3"), &["sunset", "beach", "Unsure"]).unwrap();
+        let g = Gallery::new(&db).unwrap();
+        let names: Vec<_> = g.related_matching(" UN ").iter().map(|t| t.tag.name.as_str()).collect();
+        assert_eq!(names, ["Unsure", "sunset", "sun"]);
+        assert_eq!(g.related_matching("").len(), 4);
     }
 
     #[test]
