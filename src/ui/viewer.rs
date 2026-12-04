@@ -146,7 +146,8 @@ impl Viewer {
                     paint_fitted(&painter, rect, texture);
                 }
                 let corner = Rect::from_min_size(rect.right_top() + Vec2::new(-40.0, 16.0), Vec2::splat(24.0));
-                ui.put(corner, egui::Spinner::new());
+                // Painted, not laid out: `ui.put` would move the layout cursor.
+                egui::Spinner::new().paint_at(ui, corner);
             }
         }
     }

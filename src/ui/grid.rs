@@ -86,7 +86,7 @@ fn cell_ui(
         }
         Thumbnail::Loading => {
             let spinner = Rect::from_center_size(rect.center(), vec2(24.0, 24.0));
-            ui.put(spinner, Spinner::new());
+            Spinner::new().paint_at(ui, spinner);
         }
         Thumbnail::Failed(err) => {
             painter.text(
