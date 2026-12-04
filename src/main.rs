@@ -59,7 +59,7 @@ fn main() -> anyhow::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("Tagallery")
+            .with_title(ui::APP_TITLE)
             .with_inner_size([1200.0, 800.0]),
         ..Default::default()
     };

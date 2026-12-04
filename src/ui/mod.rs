@@ -63,6 +63,9 @@ struct EditTags {
     dialog: TagDialog,
 }
 
+/// Window title; the open image's path is appended in full view.
+pub const APP_TITLE: &str = "Tagallery";
+
 /// Seconds the full-view info bar stays visible after the mouse moves.
 const OVERLAY_SECONDS: f32 = 2.0;
 
@@ -89,6 +92,8 @@ pub struct App {
     reveal: bool,
     /// Last message for the status bar (errors, warnings, results).
     status: Option<String>,
+    /// Window title last sent to the OS.
+    title: String,
 }
 
 impl App {
@@ -116,6 +121,7 @@ impl App {
             last_viewed: None,
             reveal: false,
             status: None,
+            title: APP_TITLE.to_owned(),
         })
     }
 
@@ -400,6 +406,18 @@ impl App {
         &self.open_tags.as_ref().expect("just set").1
     }
 
+    /// Shows the open image's path in the window title while in full view.
+    fn update_title(&mut self, ctx: &egui::Context) {
+        let title = match self.gallery.selected() {
+            Some(image) => format!("{APP_TITLE} — {}", image.path.display()),
+            None => APP_TITLE.to_owned(),
+        };
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+    }
+
     // ----------------------------------------------------------- dialogs
 
     fn start_editing(&mut self) {
@@ -504,6 +522,7 @@ impl eframe::App for App {
 
         self.adding_ui(&ctx);
         self.editing_ui(&ctx);
+        self.update_title(&ctx);
         self.tool_ui(&ctx);
     }
 }
