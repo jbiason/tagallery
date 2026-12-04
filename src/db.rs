@@ -1,0 +1,464 @@
+//! Storage layer: a single SQLite file holding image references and tags.
+//! Images themselves stay on disk; only their (absolute) paths are kept.
+
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
+
+use crate::{Error, Result};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ImageId(pub i64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TagId(pub i64);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Image {
+    pub id: ImageId,
+    pub path: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Tag {
+    pub id: TagId,
+    pub name: String,
+}
+
+/// A tag together with how many images (within some context) carry it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagCount {
+    pub tag: Tag,
+    pub count: u64,
+}
+
+const SCHEMA_VERSION: i64 = 1;
+
+const SCHEMA: &str = "
+CREATE TABLE images (
+    id        INTEGER PRIMARY KEY,
+    path      TEXT NOT NULL UNIQUE,
+    added_at  INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE TABLE tags (
+    id   INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE
+);
+CREATE TABLE image_tags (
+    image_id INTEGER NOT NULL REFERENCES images(id) ON DELETE CASCADE,
+    tag_id   INTEGER NOT NULL REFERENCES tags(id)   ON DELETE CASCADE,
+    PRIMARY KEY (image_id, tag_id)
+) WITHOUT ROWID;
+CREATE INDEX image_tags_by_tag ON image_tags(tag_id, image_id);
+";
+
+pub struct Database {
+    conn: Connection,
+}
+
+impl Database {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::init(Connection::open(path)?)
+    }
+
+    pub fn open_in_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(conn: Connection) -> Result<Self> {
+        conn.pragma_update(None, "foreign_keys", true)?;
+        conn.busy_timeout(std::time::Duration::from_secs(10))?;
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        match version {
+            0 => {
+                conn.execute_batch(SCHEMA)?;
+                conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            }
+            SCHEMA_VERSION => {}
+            v => return Err(Error::UnsupportedSchema(v)),
+        }
+        Ok(Self { conn })
+    }
+
+    // ---------------------------------------------------------------- images
+
+    /// Registers an image (by path) with the given tags. Tags that don't exist
+    /// yet are created. If the path is already known, its tags are replaced.
+    pub fn add_image(&mut self, path: &Path, tags: &[&str]) -> Result<ImageId> {
+        let path_str = path_to_str(path)?;
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT INTO images (path) VALUES (?1) ON CONFLICT(path) DO NOTHING",
+            [path_str],
+        )?;
+        let id = ImageId(tx.query_row(
+            "SELECT id FROM images WHERE path = ?1",
+            [path_str],
+            |r| r.get(0),
+        )?);
+        replace_tags(&tx, id, tags)?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Removes the image reference (the file on disk is left untouched).
+    pub fn remove_image(&mut self, id: ImageId) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM images WHERE id = ?1", [id.0])?;
+        delete_orphan_tags(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn image(&self, id: ImageId) -> Result<Option<Image>> {
+        Ok(self
+            .conn
+            .query_row("SELECT id, path FROM images WHERE id = ?1", [id.0], row_to_image)
+            .optional()?)
+    }
+
+    pub fn image_by_path(&self, path: &Path) -> Result<Option<Image>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, path FROM images WHERE path = ?1",
+                [path_to_str(path)?],
+                row_to_image,
+            )
+            .optional()?)
+    }
+
+    /// Images carrying *all* of the given tags, oldest first. An empty filter
+    /// returns every image.
+    pub fn images_with_tags(&self, filter: &[TagId]) -> Result<Vec<Image>> {
+        if filter.is_empty() {
+            let mut stmt = self.conn.prepare("SELECT id, path FROM images ORDER BY id")?;
+            return Ok(stmt.query_map([], row_to_image)?.collect::<rusqlite::Result<_>>()?);
+        }
+        let sql = format!(
+            "SELECT i.id, i.path FROM images i
+             JOIN ({}) m ON m.image_id = i.id
+             ORDER BY i.id",
+            matching_images_sql(filter.len())
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let params = filter.iter().map(|t| t.0).chain([filter.len() as i64]);
+        Ok(stmt
+            .query_map(params_from_iter(params), row_to_image)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    // ------------------------------------------------------------------ tags
+
+    pub fn tags_of(&self, image: ImageId) -> Result<Vec<Tag>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT t.id, t.name FROM tags t
+             JOIN image_tags it ON it.tag_id = t.id
+             WHERE it.image_id = ?1
+             ORDER BY t.name",
+        )?;
+        Ok(stmt.query_map([image.0], row_to_tag)?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Replaces the tags of an image. Missing tags are created; tags left
+    /// without any image are deleted.
+    pub fn set_tags(&mut self, image: ImageId, tags: &[&str]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        replace_tags(&tx, image, tags)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn tag_by_name(&self, name: &str) -> Result<Option<Tag>> {
+        Ok(self
+            .conn
+            .query_row("SELECT id, name FROM tags WHERE name = ?1", [name.trim()], row_to_tag)
+            .optional()?)
+    }
+
+    /// All tags with their image counts, alphabetically.
+    pub fn all_tags(&self) -> Result<Vec<TagCount>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT t.id, t.name, COUNT(it.image_id) FROM tags t
+             LEFT JOIN image_tags it ON it.tag_id = t.id
+             GROUP BY t.id
+             ORDER BY t.name",
+        )?;
+        Ok(stmt.query_map([], row_to_tag_count)?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Auto-completion: tags whose name starts with `prefix` (case-insensitive),
+    /// most used first.
+    pub fn complete_tag(&self, prefix: &str, limit: usize) -> Result<Vec<TagCount>> {
+        let pattern = format!("{}%", escape_like(prefix.trim()));
+        let mut stmt = self.conn.prepare(
+            "SELECT t.id, t.name, COUNT(it.image_id) AS n FROM tags t
+             LEFT JOIN image_tags it ON it.tag_id = t.id
+             WHERE t.name LIKE ?1 ESCAPE '\\'
+             GROUP BY t.id
+             ORDER BY n DESC, t.name
+             LIMIT ?2",
+        )?;
+        Ok(stmt
+            .query_map(params![pattern, limit as i64], row_to_tag_count)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Tags found on images that match `filter`, excluding the filter tags
+    /// themselves; the count is how many matching images carry each tag.
+    /// With an empty filter this is every tag.
+    pub fn related_tags(&self, filter: &[TagId]) -> Result<Vec<TagCount>> {
+        if filter.is_empty() {
+            let mut all = self.all_tags()?;
+            all.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.tag.name.cmp(&b.tag.name)));
+            return Ok(all);
+        }
+        let n = filter.len();
+        let sql = format!(
+            "SELECT t.id, t.name, COUNT(*) AS n FROM image_tags it
+             JOIN ({}) m ON m.image_id = it.image_id
+             JOIN tags t ON t.id = it.tag_id
+             WHERE it.tag_id NOT IN ({})
+             GROUP BY t.id
+             ORDER BY n DESC, t.name",
+            matching_images_sql(n),
+            placeholders(n),
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let ids = filter.iter().map(|t| t.0);
+        let params = ids.clone().chain([n as i64]).chain(ids);
+        Ok(stmt
+            .query_map(params_from_iter(params), row_to_tag_count)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Renames a tag. Fails with [`Error::TagExists`] if another tag already
+    /// has that name — use [`Database::move_tag`] to merge instead.
+    pub fn rename_tag(&mut self, tag: TagId, new_name: &str) -> Result<()> {
+        let new_name = validate_tag_name(new_name)?;
+        if let Some(existing) = self.tag_by_name(new_name)?
+            && existing.id != tag
+        {
+            return Err(Error::TagExists(existing.name));
+        }
+        self.conn
+            .execute("UPDATE tags SET name = ?2 WHERE id = ?1", params![tag.0, new_name])?;
+        Ok(())
+    }
+
+    /// Moves every image from tag `from` to the tag named `to` (created if
+    /// needed), then deletes `from`. Returns the target tag.
+    pub fn move_tag(&mut self, from: TagId, to: &str) -> Result<Tag> {
+        let to = validate_tag_name(to)?;
+        let tx = self.conn.transaction()?;
+        let target = ensure_tag(&tx, to)?;
+        if target != from {
+            tx.execute(
+                "INSERT OR IGNORE INTO image_tags (image_id, tag_id)
+                 SELECT image_id, ?2 FROM image_tags WHERE tag_id = ?1",
+                params![from.0, target.0],
+            )?;
+            tx.execute("DELETE FROM tags WHERE id = ?1", [from.0])?;
+        }
+        let tag = tx.query_row("SELECT id, name FROM tags WHERE id = ?1", [target.0], row_to_tag)?;
+        tx.commit()?;
+        Ok(tag)
+    }
+}
+
+// -------------------------------------------------------------------- helpers
+
+/// Subquery yielding `image_id`s that carry all `n` tags. Expects `n` tag-id
+/// parameters followed by `n` itself.
+fn matching_images_sql(n: usize) -> String {
+    format!(
+        "SELECT image_id FROM image_tags WHERE tag_id IN ({})
+         GROUP BY image_id HAVING COUNT(*) = ?",
+        placeholders(n)
+    )
+}
+
+fn placeholders(n: usize) -> String {
+    vec!["?"; n].join(",")
+}
+
+fn escape_like(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+}
+
+fn validate_tag_name(name: &str) -> Result<&str> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Error::EmptyTag);
+    }
+    Ok(name)
+}
+
+fn path_to_str(path: &Path) -> Result<&str> {
+    path.to_str().ok_or_else(|| Error::NonUtf8Path(path.to_path_buf()))
+}
+
+fn ensure_tag(conn: &Connection, name: &str) -> Result<TagId> {
+    conn.execute("INSERT INTO tags (name) VALUES (?1) ON CONFLICT(name) DO NOTHING", [name])?;
+    Ok(TagId(conn.query_row("SELECT id FROM tags WHERE name = ?1", [name], |r| r.get(0))?))
+}
+
+fn replace_tags(conn: &Connection, image: ImageId, tags: &[&str]) -> Result<()> {
+    conn.execute("DELETE FROM image_tags WHERE image_id = ?1", [image.0])?;
+    for name in tags {
+        let Ok(name) = validate_tag_name(name) else { continue };
+        let tag = ensure_tag(conn, name)?;
+        conn.execute(
+            "INSERT OR IGNORE INTO image_tags (image_id, tag_id) VALUES (?1, ?2)",
+            [image.0, tag.0],
+        )?;
+    }
+    delete_orphan_tags(conn)
+}
+
+fn delete_orphan_tags(conn: &Connection) -> Result<()> {
+    conn.execute(
+        "DELETE FROM tags WHERE id NOT IN (SELECT DISTINCT tag_id FROM image_tags)",
+        [],
+    )?;
+    Ok(())
+}
+
+fn row_to_image(r: &rusqlite::Row) -> rusqlite::Result<Image> {
+    Ok(Image { id: ImageId(r.get(0)?), path: PathBuf::from(r.get::<_, String>(1)?) })
+}
+
+fn row_to_tag(r: &rusqlite::Row) -> rusqlite::Result<Tag> {
+    Ok(Tag { id: TagId(r.get(0)?), name: r.get(1)? })
+}
+
+fn row_to_tag_count(r: &rusqlite::Row) -> rusqlite::Result<TagCount> {
+    Ok(TagCount { tag: row_to_tag(r)?, count: r.get::<_, i64>(2)? as u64 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn db() -> Database {
+        let mut db = Database::open_in_memory().unwrap();
+        db.add_image(Path::new("/p/cat1.jpg"), &["cat", "cute", "indoor"]).unwrap();
+        db.add_image(Path::new("/p/cat2.jpg"), &["cat", "outdoor"]).unwrap();
+        db.add_image(Path::new("/p/dog.jpg"), &["dog", "cute", "outdoor"]).unwrap();
+        db.add_image(Path::new("/p/tree.jpg"), &["tree", "outdoor"]).unwrap();
+        db
+    }
+
+    fn tag(db: &Database, name: &str) -> TagId {
+        db.tag_by_name(name).unwrap().unwrap().id
+    }
+
+    fn names(images: &[Image]) -> Vec<&str> {
+        images.iter().map(|i| i.path.file_stem().unwrap().to_str().unwrap()).collect()
+    }
+
+    fn tag_counts(tags: &[TagCount]) -> Vec<(&str, u64)> {
+        tags.iter().map(|t| (t.tag.name.as_str(), t.count)).collect()
+    }
+
+    #[test]
+    fn empty_filter_returns_all() {
+        let db = db();
+        assert_eq!(names(&db.images_with_tags(&[]).unwrap()), ["cat1", "cat2", "dog", "tree"]);
+    }
+
+    #[test]
+    fn filter_requires_all_tags() {
+        let db = db();
+        let f = [tag(&db, "cute"), tag(&db, "outdoor")];
+        assert_eq!(names(&db.images_with_tags(&f).unwrap()), ["dog"]);
+        let f = [tag(&db, "outdoor")];
+        assert_eq!(names(&db.images_with_tags(&f).unwrap()), ["cat2", "dog", "tree"]);
+    }
+
+    #[test]
+    fn related_tags_come_from_matching_images() {
+        let db = db();
+        let related = db.related_tags(&[tag(&db, "cat")]).unwrap();
+        assert_eq!(tag_counts(&related), [("cute", 1), ("indoor", 1), ("outdoor", 1)]);
+        let related = db.related_tags(&[tag(&db, "outdoor")]).unwrap();
+        assert_eq!(tag_counts(&related), [("cat", 1), ("cute", 1), ("dog", 1), ("tree", 1)]);
+        let related = db.related_tags(&[tag(&db, "outdoor"), tag(&db, "cute")]).unwrap();
+        assert_eq!(tag_counts(&related), [("dog", 1)]);
+    }
+
+    #[test]
+    fn completion_is_prefix_case_insensitive_and_by_usage() {
+        let mut db = db();
+        db.add_image(Path::new("/p/car.jpg"), &["car"]).unwrap();
+        let got = db.complete_tag("C", 10).unwrap();
+        assert_eq!(tag_counts(&got), [("cat", 2), ("cute", 2), ("car", 1)]);
+        assert_eq!(db.complete_tag("ca", 1).unwrap().len(), 1);
+        assert!(db.complete_tag("%", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn tag_names_are_case_insensitive_and_trimmed() {
+        let mut db = db();
+        let id = db.add_image(Path::new("/p/x.jpg"), &["  CAT ", "", "Cat"]).unwrap();
+        let tags = db.tags_of(id).unwrap();
+        assert_eq!(tags.len(), 1);
+        assert_eq!(tags[0].id, tag(&db, "cat"));
+    }
+
+    #[test]
+    fn re_adding_an_image_replaces_its_tags() {
+        let mut db = db();
+        let a = db.add_image(Path::new("/p/tree.jpg"), &["plant"]).unwrap();
+        assert_eq!(db.image_by_path(Path::new("/p/tree.jpg")).unwrap().unwrap().id, a);
+        assert_eq!(db.images_with_tags(&[]).unwrap().len(), 4);
+        assert!(db.tag_by_name("tree").unwrap().is_none(), "orphan tag removed");
+    }
+
+    #[test]
+    fn rename_tag() {
+        let mut db = db();
+        let t = tag(&db, "cute");
+        db.rename_tag(t, "adorable").unwrap();
+        assert_eq!(tag(&db, "adorable"), t);
+        assert!(matches!(db.rename_tag(t, "dog"), Err(Error::TagExists(_))));
+        assert!(matches!(db.rename_tag(t, "  "), Err(Error::EmptyTag)));
+        db.rename_tag(t, "Adorable").unwrap(); // case change of itself is fine
+        assert_eq!(db.tag_by_name("adorable").unwrap().unwrap().name, "Adorable");
+    }
+
+    #[test]
+    fn move_tag_merges_into_existing() {
+        let mut db = db();
+        let cat = tag(&db, "cat");
+        let target = db.move_tag(cat, "cute").unwrap();
+        assert_eq!(target.name, "cute");
+        assert!(db.tag_by_name("cat").unwrap().is_none());
+        assert_eq!(names(&db.images_with_tags(&[target.id]).unwrap()), ["cat1", "cat2", "dog"]);
+    }
+
+    #[test]
+    fn move_tag_to_new_name_creates_it() {
+        let mut db = db();
+        let target = db.move_tag(tag(&db, "dog"), "puppy").unwrap();
+        assert_eq!(names(&db.images_with_tags(&[target.id]).unwrap()), ["dog"]);
+    }
+
+    #[test]
+    fn remove_image_keeps_db_consistent() {
+        let mut db = db();
+        let tree = db.image_by_path(Path::new("/p/tree.jpg")).unwrap().unwrap();
+        db.remove_image(tree.id).unwrap();
+        assert!(db.tag_by_name("tree").unwrap().is_none());
+        assert_eq!(db.images_with_tags(&[tag(&db, "outdoor")]).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn reopening_a_file_keeps_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("lib.tagallery");
+        Database::open(&file).unwrap().add_image(Path::new("/a.png"), &["x"]).unwrap();
+        let db = Database::open(&file).unwrap();
+        assert_eq!(db.images_with_tags(&[]).unwrap().len(), 1);
+    }
+}

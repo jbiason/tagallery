@@ -1,0 +1,33 @@
+//! Tagallery core: storage, tagging, filtering and navigation state.
+//! Deliberately free of any GUI toolkit so front ends can be swapped.
+
+pub mod db;
+pub mod gallery;
+pub mod library;
+pub mod tag_editor;
+pub mod tagfile;
+pub mod thumbs;
+
+use std::path::PathBuf;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("database error: {0}")]
+    Db(#[from] rusqlite::Error),
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("image error: {0}")]
+    Image(#[from] image::ImageError),
+    #[error("library was created by a newer version (schema {0})")]
+    UnsupportedSchema(i64),
+    #[error("a tag named {0:?} already exists")]
+    TagExists(String),
+    #[error("tag names cannot be empty")]
+    EmptyTag,
+    #[error("not a file: {0:?}")]
+    NotAFile(PathBuf),
+    #[error("path is not valid UTF-8: {0:?}")]
+    NonUtf8Path(PathBuf),
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
