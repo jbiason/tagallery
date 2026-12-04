@@ -79,17 +79,20 @@ impl Sidebar {
         // list takes only the remaining space.
         egui::Panel::bottom("sidebar-actions").show(ui, |ui| {
             ui.add_space(4.0);
-            if ui.button("Add images…").clicked() {
+            // Full-width buttons, stacked, so they line up at any sidebar width.
+            let wide = |ui: &mut egui::Ui, text: &str| {
+                ui.add(egui::Button::new(text).min_size(egui::vec2(ui.available_width(), 0.0)))
+            };
+            if wide(ui, "Add images…").clicked() {
                 action = Some(Action::AddImages);
             }
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Rename tag…").clicked() {
-                    action = Some(Action::Rename(None));
-                }
-                if ui.button("Move images…").on_hover_text("Move all images from one tag to another").clicked() {
-                    action = Some(Action::MoveImages);
-                }
-            });
+            if wide(ui, "Rename tag…").clicked() {
+                action = Some(Action::Rename(None));
+            }
+            if wide(ui, "Move images…").on_hover_text("Move all images from one tag to another").clicked() {
+                action = Some(Action::MoveImages);
+            }
+            ui.add_space(2.0);
         });
 
         let heading = if gallery.filter().is_empty() { "All tags" } else { "Related tags" };
