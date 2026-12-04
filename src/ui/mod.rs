@@ -254,20 +254,6 @@ impl App {
     // -------------------------------------------------------------- grid
 
     fn grid_ui(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::top("status").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let n = self.gallery.images().len();
-                ui.label(format!("{n} image{}", if n == 1 { "" } else { "s" }));
-                if let Some(status) = &self.status {
-                    ui.separator();
-                    ui.label(status);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.weak(self.db_path.display().to_string());
-                });
-            });
-        });
-
         let action = egui::Panel::right("filter")
             .resizable(true)
             .default_size(240.0)
@@ -280,6 +266,21 @@ impl App {
         if let Some(action) = action {
             self.sidebar_action(action);
         }
+
+        // Added after the sidebar so it spans only the grid area.
+        egui::Panel::bottom("status").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let n = self.gallery.images().len();
+                ui.label(format!("{n} image{}", if n == 1 { "" } else { "s" }));
+                if let Some(status) = &self.status {
+                    ui.separator();
+                    ui.label(status);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.weak(self.db_path.display().to_string());
+                });
+            });
+        });
 
         egui::CentralPanel::default().show(ui, |ui| {
             if self.gallery.images().is_empty() {
