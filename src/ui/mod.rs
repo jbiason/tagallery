@@ -254,6 +254,10 @@ impl App {
     // -------------------------------------------------------------- grid
 
     fn grid_ui(&mut self, ui: &mut egui::Ui) {
+        if self.adding.is_none() {
+            // Free full-size previews left over from the add dialog.
+            self.viewer.clear();
+        }
         let action = egui::Panel::right("filter")
             .resizable(true)
             .default_size(240.0)
@@ -407,7 +411,16 @@ impl App {
 
     fn editing_ui(&mut self, ctx: &egui::Context) {
         let Some(edit) = &mut self.editing else { return };
-        match edit.dialog.show(ctx, &edit.path, self.library.db(), &mut self.thumbs) {
+        let shown = edit.dialog.show(
+            ctx,
+            &edit.path,
+            true,
+            None,
+            self.library.db(),
+            &mut self.viewer,
+            &mut self.thumbs,
+        );
+        match shown {
             Outcome::Pending => return,
             Outcome::Save => {
                 let image = edit.image;
@@ -433,7 +446,17 @@ impl App {
 
     fn adding_ui(&mut self, ctx: &egui::Context) {
         let Some(queue) = &mut self.adding else { return };
-        match queue.dialog.show(ctx, &queue.current.path, self.library.db(), &mut self.thumbs) {
+        let next = queue.rest.front().map(|c| c.path.as_path());
+        let shown = queue.dialog.show(
+            ctx,
+            &queue.current.path,
+            false,
+            next,
+            self.library.db(),
+            &mut self.viewer,
+            &mut self.thumbs,
+        );
+        match shown {
             Outcome::Pending => return,
             Outcome::Save => {
                 let path = queue.current.path.clone();

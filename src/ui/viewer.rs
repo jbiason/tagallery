@@ -103,7 +103,21 @@ impl Viewer {
 
     /// Draws `path` filling `ui`'s whole area.
     pub fn show(&mut self, ui: &mut egui::Ui, path: &Path, thumbs: &mut ThumbnailCache) {
-        let rect = ui.max_rect();
+        self.paint(ui, ui.max_rect(), path, thumbs, true);
+    }
+
+    /// Draws `path` fitted into `rect` on a black background. While it
+    /// decodes, its thumbnail is shown; `persist_thumb` says whether that
+    /// thumbnail may be written as a `.tmb_` file (false for images not in
+    /// the library yet).
+    pub fn paint(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        path: &Path,
+        thumbs: &mut ThumbnailCache,
+        persist_thumb: bool,
+    ) {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::BLACK);
 
@@ -127,7 +141,8 @@ impl Viewer {
             }
             Some(Slot::Loading) | None => {
                 // Upscaled thumbnail as a placeholder while decoding.
-                if let Thumbnail::Ready(texture) = thumbs.get(path) {
+                let thumb = if persist_thumb { thumbs.get(path) } else { thumbs.preview(path) };
+                if let Thumbnail::Ready(texture) = thumb {
                     paint_fitted(&painter, rect, texture);
                 }
                 let corner = Rect::from_min_size(rect.right_top() + Vec2::new(-40.0, 16.0), Vec2::splat(24.0));

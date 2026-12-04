@@ -1,5 +1,6 @@
 //! Modal dialog asking for an image's tags, with auto-completion.
-//! Used when adding images and (later) when editing an opened image.
+//! Used when adding images and when editing an opened image. It covers most
+//! of the window: a large preview on the left, tags on the right.
 //!
 //! Keys while typing: ↑/↓ pick a suggestion, Enter adds it, Tab completes the
 //! text, Backspace on empty input removes the last tag, Ctrl+Enter saves,
@@ -7,13 +8,17 @@
 
 use std::path::Path;
 
-use eframe::egui::{self, Id, Key, Modifiers, RichText, Vec2};
+use eframe::egui::{self, Id, Key, Modifiers, RichText};
 use tagallery::db::Database;
 use tagallery::tag_editor::{Suggestion, TagEditor};
 
-use super::thumbnails::{Thumbnail, ThumbnailCache};
+use super::thumbnails::ThumbnailCache;
+use super::viewer::Viewer;
 
-const PREVIEW: f32 = 256.0;
+/// Share of the window the dialog covers.
+const WINDOW_SHARE: f32 = 0.9;
+/// Width of the tag column next to the preview.
+const SIDE_WIDTH: f32 = 340.0;
 
 pub enum Outcome {
     /// Still open.
@@ -39,46 +44,40 @@ impl TagDialog {
         Self { title, editor, skippable, focus_requested: false }
     }
 
+    /// `in_library`: whether `image` is already in the library (its
+    /// thumbnail may then be written to disk while previewing).
+    /// `next`: the image likely to be shown next, to prefetch.
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ctx: &egui::Context,
         image: &Path,
+        in_library: bool,
+        next: Option<&Path>,
         db: &Database,
+        viewer: &mut Viewer,
         thumbs: &mut ThumbnailCache,
     ) -> Outcome {
         let mut outcome = Outcome::Pending;
+        let neighbours: Vec<&Path> = next.into_iter().collect();
+        viewer.focus(ctx, image, &neighbours);
+
+        let window = ctx.content_rect().size() * WINDOW_SHARE;
         let modal = egui::Modal::new(Id::unique("tag-dialog")).show(ctx, |ui| {
-            ui.set_width(480.0);
-            ui.heading(&self.title);
-            ui.weak(image.display().to_string());
-            ui.add_space(8.0);
-            preview(ui, image, thumbs);
-            ui.add_space(8.0);
+            ui.set_width(window.x);
+            ui.set_height(window.y);
+            ui.horizontal_top(|ui| {
+                let preview_width = (window.x - SIDE_WIDTH - ui.spacing().item_spacing.x).max(100.0);
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(preview_width, window.y), egui::Sense::hover());
+                viewer.paint(ui, rect, image, thumbs, in_library);
 
-            self.chips(ui);
-            if let Some(o) = self.input(ui, db) {
-                outcome = o;
-            }
-            self.suggestions(ui);
-
-            ui.separator();
-            ui.horizontal(|ui| {
-                let can_save = !self.editor.tags().is_empty();
-                let save = ui.add_enabled(can_save, egui::Button::new("Save"));
-                if save.clicked() {
-                    outcome = Outcome::Save;
-                }
-                if !can_save {
-                    save.on_disabled_hover_text("Add at least one tag");
-                }
-                if self.skippable && ui.button("Skip").on_hover_text("Don't add this image").clicked() {
-                    outcome = Outcome::Skip;
-                }
-                if ui.button("Cancel").clicked() {
-                    outcome = Outcome::Cancel;
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.weak("Ctrl+Enter to save");
+                ui.vertical(|ui| {
+                    ui.set_width(SIDE_WIDTH);
+                    ui.set_height(window.y);
+                    if let Some(o) = self.side(ui, image, db) {
+                        outcome = o;
+                    }
                 });
             });
         });
@@ -90,6 +89,48 @@ impl TagDialog {
         if matches!(outcome, Outcome::Save) && self.editor.tags().is_empty() {
             outcome = Outcome::Pending;
         }
+        outcome
+    }
+
+    /// Title, tags, input, suggestions and buttons (pinned to the bottom).
+    fn side(&mut self, ui: &mut egui::Ui, image: &Path, db: &Database) -> Option<Outcome> {
+        let mut outcome = None;
+        ui.heading(&self.title);
+        let name = image.file_name().unwrap_or_default().to_string_lossy();
+        ui.add(egui::Label::new(RichText::new(name).strong()).truncate())
+            .on_hover_text(image.display().to_string());
+        ui.add_space(8.0);
+
+        self.chips(ui);
+        ui.add_space(4.0);
+        if let Some(o) = self.input(ui, db) {
+            outcome = Some(o);
+        }
+
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+            ui.weak("Ctrl+Enter to save · Esc to cancel");
+            ui.horizontal(|ui| {
+                let can_save = !self.editor.tags().is_empty();
+                let save = ui.add_enabled(can_save, egui::Button::new("Save"));
+                if save.clicked() {
+                    outcome = Some(Outcome::Save);
+                }
+                if !can_save {
+                    save.on_disabled_hover_text("Add at least one tag");
+                }
+                if self.skippable && ui.button("Skip").on_hover_text("Don't add this image").clicked() {
+                    outcome = Some(Outcome::Skip);
+                }
+                if ui.button("Cancel").clicked() {
+                    outcome = Some(Outcome::Cancel);
+                }
+            });
+            ui.separator();
+            // The rest of the column, top-down, for the suggestion list.
+            ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.suggestions(ui));
+            });
+        });
         outcome
     }
 
@@ -170,29 +211,6 @@ impl TagDialog {
         if let Some(i) = accept {
             self.editor.accept(i);
             ui.memory_mut(|m| m.request_focus(Id::unique("tag-dialog-input")));
-        }
-    }
-}
-
-fn preview(ui: &mut egui::Ui, image: &Path, thumbs: &mut ThumbnailCache) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), PREVIEW), egui::Sense::hover());
-    match thumbs.preview(image) {
-        Thumbnail::Ready(texture) => {
-            let size = texture.resolution_vec2();
-            let scale = (PREVIEW / size.y).min(rect.width() / size.x);
-            let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-            ui.painter().image(
-                texture.id(),
-                egui::Rect::from_center_size(rect.center(), size * scale),
-                uv,
-                egui::Color32::WHITE,
-            );
-        }
-        Thumbnail::Loading => {
-            ui.put(egui::Rect::from_center_size(rect.center(), Vec2::splat(24.0)), egui::Spinner::new());
-        }
-        Thumbnail::Failed(err) => {
-            ui.put(rect, egui::Label::new(RichText::new(err).color(ui.visuals().warn_fg_color)));
         }
     }
 }
