@@ -5,6 +5,7 @@ mod grid;
 mod loader;
 mod sidebar;
 mod tag_dialog;
+mod tag_tools;
 mod thumbnails;
 mod viewer;
 
@@ -19,6 +20,7 @@ use tagallery::tag_editor::TagEditor;
 
 use sidebar::Sidebar;
 use tag_dialog::{Outcome, TagDialog};
+use tag_tools::{ToolDialog, ToolKind};
 use thumbnails::ThumbnailCache;
 use viewer::Viewer;
 
@@ -71,6 +73,7 @@ pub struct App {
     sidebar: Sidebar,
     adding: Option<AddQueue>,
     editing: Option<EditTags>,
+    tool: Option<ToolDialog>,
     /// Tag names of the image open in full view (cached per image).
     open_tags: Option<(ImageId, Vec<String>)>,
     /// Grid index of the last image viewed in full, to highlight it.
@@ -98,6 +101,7 @@ impl App {
             sidebar: Sidebar::default(),
             adding: AddQueue::new(to_add.into()),
             editing: None,
+            tool: None,
             open_tags: None,
             last_viewed: None,
             reveal: false,
@@ -106,7 +110,7 @@ impl App {
     }
 
     fn dialog_open(&self) -> bool {
-        self.adding.is_some() || self.editing.is_some()
+        self.adding.is_some() || self.editing.is_some() || self.tool.is_some()
     }
 
     fn report<T>(&mut self, result: tagallery::Result<T>) -> Option<T> {
@@ -125,15 +129,53 @@ impl App {
         }
     }
 
-    fn apply_filter(&mut self, action: sidebar::Action) {
+    fn sidebar_action(&mut self, action: sidebar::Action) {
         let db = self.library.db();
         let result = match action {
             sidebar::Action::Add(tag) => self.gallery.add_filter(db, tag),
             sidebar::Action::Remove(tag) => self.gallery.remove_filter(db, tag),
             sidebar::Action::Clear => self.gallery.clear_filter(db),
+            sidebar::Action::Rename(tag) => {
+                let dialog = ToolDialog::new(ToolKind::Rename, db, tag);
+                self.tool = self.report(dialog);
+                return;
+            }
+            sidebar::Action::MoveImages => {
+                let dialog = ToolDialog::new(ToolKind::Move, db, None);
+                self.tool = self.report(dialog);
+                return;
+            }
         };
         self.last_viewed = None;
         self.report(result);
+    }
+
+    fn tool_ui(&mut self, ctx: &egui::Context) {
+        let Some(tool) = &mut self.tool else { return };
+        let (result, done) = match tool.show(ctx) {
+            tag_tools::Outcome::Pending => return,
+            tag_tools::Outcome::Cancel => {
+                self.tool = None;
+                return;
+            }
+            tag_tools::Outcome::Rename { tag, new_name } => (
+                self.library.rename_tag(tag, &new_name),
+                format!("Renamed tag to “{new_name}”."),
+            ),
+            tag_tools::Outcome::Move { from, to } => (
+                self.library.move_tag(from, &to).map(|_| ()),
+                format!("Moved images to “{to}”."),
+            ),
+        };
+        if self.report(result).is_none() {
+            return; // keep the dialog open; the error is in the status bar
+        }
+        self.status = Some(done);
+        self.tool = None;
+        self.open_tags = None;
+        // Picks up renamed/merged tags in the active filter, too.
+        let refreshed = self.gallery.refresh(self.library.db());
+        self.report(refreshed);
     }
 
     // -------------------------------------------------------------- grid
@@ -163,7 +205,7 @@ impl App {
             })
             .inner;
         if let Some(action) = action {
-            self.apply_filter(action);
+            self.sidebar_action(action);
         }
 
         egui::CentralPanel::default().show(ui, |ui| {
@@ -364,5 +406,6 @@ impl eframe::App for App {
 
         self.adding_ui(&ctx);
         self.editing_ui(&ctx);
+        self.tool_ui(&ctx);
     }
 }

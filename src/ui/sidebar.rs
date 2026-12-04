@@ -12,6 +12,9 @@ pub enum Action {
     Add(Tag),
     Remove(TagId),
     Clear,
+    /// Open the rename dialog, optionally with a tag preselected.
+    Rename(Option<TagId>),
+    MoveImages,
 }
 
 #[derive(Default)]
@@ -71,6 +74,20 @@ impl Sidebar {
         }
         ui.add_space(4.0);
 
+        // Pinned to the bottom; must be added before the scroll area so the
+        // list takes only the remaining space.
+        egui::Panel::bottom("sidebar-actions").show(ui, |ui| {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Rename tag…").clicked() {
+                    action = Some(Action::Rename(None));
+                }
+                if ui.button("Move images…").on_hover_text("Move all images from one tag to another").clicked() {
+                    action = Some(Action::MoveImages);
+                }
+            });
+        });
+
         let heading = if gallery.filter().is_empty() { "All tags" } else { "Related tags" };
         ui.label(RichText::new(heading).strong());
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -79,6 +96,9 @@ impl Sidebar {
             }
             for tc in &matches {
                 let row = ui.horizontal(|ui| {
+                    if ui.small_button("✏").on_hover_text("Rename").clicked() {
+                        action = Some(Action::Rename(Some(tc.tag.id)));
+                    }
                     let label = ui.add(egui::Button::selectable(false, &tc.tag.name).truncate());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.weak(tc.count.to_string());
