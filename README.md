@@ -152,6 +152,16 @@ image comes back with its tags.
 | Ctrl+Enter   | Save                                     |
 | Ctrl+C       | Copy the image to the clipboard (copies the text instead when some is selected in the input) |
 
+**Rename tag / Move images**
+
+| Key          | Action                                   |
+|--------------|------------------------------------------|
+| (type)       | Search the tag dropdown                  |
+| ↑ / ↓        | Move through the dropdown's matches, or the "To" suggestions |
+| Enter        | Pick the highlighted tag; otherwise confirm |
+| Tab          | Take the highlighted "To" suggestion     |
+| Esc          | Close the dropdown, or the dialog        |
+
 ## How it's put together
 
 The core (`src/lib.rs` and its modules: database, library, gallery state,
