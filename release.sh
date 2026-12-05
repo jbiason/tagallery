@@ -66,9 +66,10 @@ tagged=$(git show "$TAG:Cargo.toml" | cargo_version)
 remote_tag=$(git ls-remote --tags origin "refs/tags/$TAG" | cut -f1)
 [ -n "$remote_tag" ] || die "tag $TAG isn't on Codeberg yet; push it with: git push origin $TAG"
 [ "$remote_tag" = "$(git rev-parse "$TAG")" ] || die "tag $TAG on Codeberg differs from the local one"
-status=$(api_status "$API/repos/$REPO")
-[ "$status" != 401 ] || die "Codeberg doesn't accept the token (HTTP 401); check CODEBERG_TOKEN"
-[ "$status" = 200 ] || die "couldn't look up $REPO on Codeberg (HTTP $status)"
+repo_info=$(hint="A 401 means Codeberg doesn't accept the token; check CODEBERG_TOKEN." \
+    api "$API/repos/$REPO")
+[ "$(jq -r .has_releases <<<"$repo_info")" = true ] \
+    || die "releases are turned off for $REPO; enable them in the repository's settings on Codeberg"
 status=$(api_status "$API/repos/$REPO/releases/tags/$TAG")
 [ "$status" = 404 ] || die "Codeberg already has a release for $TAG (or the API failed: HTTP $status)"
 
