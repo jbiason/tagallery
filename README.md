@@ -28,7 +28,9 @@ rather than by digging through folders.
   another.
 - **Formats:** JPEG, PNG, WebP, GIF (animated too), BMP and TIFF.
 - **Your files stay put.** Images are never copied or moved. The library is a
-  single SQLite file that stores their paths.
+  single SQLite file that stores their paths, relative to the folder it sits
+  in, so that folder can be moved or synced as a whole (see
+  [The library folder](#the-library-folder)).
 - **Sidecar files.** Next to each added image, Tagallery writes a thumbnail
   (`.tmb_<filename>`) and its tags (`.<filename>.tag`, one tag per line).
   Tags can travel with the images, and you can write the tag files yourself
@@ -77,17 +79,35 @@ tagallery --db-path ~/Pictures
 TAGALLERY_DB=~/Pictures tagallery
 
 # Find images not in the library yet and ask for their tags
-tagallery scan ~/Pictures/holiday
-tagallery scan -r ~/Pictures            # include subdirectories
+# (the folder must be inside the library folder, here ~/Pictures)
+tagallery --db-path ~/Pictures scan ~/Pictures/holiday
+tagallery --db-path ~/Pictures scan -r ~/Pictures   # include subdirectories
 
 # Without a window: add only images whose .tag file lists tags,
 # and print the ones that were skipped
-tagallery scan -r --no-gui ~/Pictures
+tagallery --db-path ~/Pictures scan -r --no-gui ~/Pictures
 ```
 
 Images can also be added from inside the app: **Add images…** in the
 sidebar picks files, and **Add folder…** works like `scan`, asking whether
 to include subfolders.
+
+### The library folder
+
+The folder the database file is in is the *library folder*. Images must
+be in it or in a folder below it; adding images from anywhere else fails
+with an error. Paths are stored relative to it, so you can move, copy or
+sync the whole folder (database and images together) and the library keeps
+working.
+
+Symbolic links are followed before checking: a link inside the library
+folder that leads outside it counts as outside, and scans skip it. A link
+leading to an image inside the folder is added under the image's real
+path, so it isn't added twice. Linked folders are never scanned into.
+
+Libraries created before this rule keep working: paths inside the library
+folder are converted the first time the library is opened, and images
+outside it stay where they are, stored with their full path.
 
 ### Tagging before importing
 

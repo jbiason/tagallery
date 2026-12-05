@@ -2,6 +2,10 @@
 //! (`.tmb_*` thumbnails, `.*.tag` tag lists) in sync. Front ends should go
 //! through [`Library`] for anything that modifies data; read-only queries can
 //! use [`Library::db`] directly.
+//!
+//! Images must live in the library *root* (the database file's folder) or
+//! below it. Paths are resolved (symlinks, `..`) before that check and are
+//! stored resolved, so an image reached through a link is only added once.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -30,16 +34,40 @@ pub struct Candidates {
     pub known: Vec<PathBuf>,
     /// Missing files and files that aren't supported images.
     pub unsupported: Vec<PathBuf>,
+    /// Images outside the library root (see [`Library::root`]).
+    pub outside: Vec<PathBuf>,
 }
 
 pub struct Library {
     db: Database,
+    root: PathBuf,
     warnings: Vec<String>,
 }
 
 impl Library {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Ok(Self { db: Database::open(path)?, warnings: Vec::new() })
+        let db = Database::open(path)?;
+        let root = db.root().expect("file databases have a root").to_path_buf();
+        Ok(Self { db, root, warnings: Vec::new() })
+    }
+
+    /// The folder images must be in (or below): the database file's
+    /// folder, symlinks resolved.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// `path` with symlinks and `..` resolved, if it exists and is inside
+    /// the root.
+    fn resolve(&self, path: &Path) -> Result<PathBuf> {
+        let resolved = path.canonicalize().map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Error::NotAFile(path.to_path_buf()),
+            _ => e.into(),
+        })?;
+        if !resolved.starts_with(&self.root) {
+            return Err(Error::OutsideLibrary { path: path.to_path_buf(), root: self.root.clone() });
+        }
+        Ok(resolved)
     }
 
     pub fn db(&self) -> &Database {
@@ -53,9 +81,10 @@ impl Library {
     }
 
     /// Adds an image (or replaces the tags of a known one), writes its `.tag`
-    /// file and creates its thumbnail.
+    /// file and creates its thumbnail. Fails with [`Error::OutsideLibrary`]
+    /// for images outside the root.
     pub fn add_image(&mut self, path: &Path, tags: &[&str]) -> Result<ImageId> {
-        let path = std::path::absolute(path)?;
+        let path = self.resolve(path)?;
         if !path.is_file() {
             return Err(Error::NotAFile(path));
         }
@@ -100,25 +129,38 @@ impl Library {
 
     /// Finds images in `dir` that aren't in the library yet, with tags
     /// pre-filled from their `.tag` files. Hidden files and directories
-    /// (including our own sidecars) are skipped. Sorted by path.
+    /// (including our own sidecars) are skipped, and so are symlinks leading
+    /// outside the root. Sorted by path. Fails with
+    /// [`Error::OutsideLibrary`] if `dir` is outside the root.
     pub fn scan(&mut self, dir: &Path, recursive: bool) -> Result<Vec<ScanCandidate>> {
-        let dir = std::path::absolute(dir)?;
+        let dir = self.resolve(dir)?;
         let mut found = Vec::new();
         self.scan_dir(&dir, recursive, &mut found)?;
         found.sort();
+        found.dedup();
         Ok(self.candidates(&found)?.candidates)
     }
 
     /// Sorts explicitly chosen files (e.g. from a file picker) into new
     /// images, with tags pre-filled from their `.tag` files, and the rest.
-    /// Order is preserved; duplicates are dropped.
+    /// Order is preserved; duplicates (also through symlinks) are dropped.
     pub fn candidates(&mut self, paths: &[PathBuf]) -> Result<Candidates> {
         let mut out = Candidates::default();
         for path in paths {
             let path = std::path::absolute(path)?;
             if !path.is_file() || !is_image(&path) {
                 out.unsupported.push(path);
-            } else if self.db.image_by_path(&path)?.is_some() {
+                continue;
+            }
+            let path = match self.resolve(&path) {
+                Ok(resolved) => resolved,
+                Err(Error::OutsideLibrary { .. }) => {
+                    out.outside.push(path);
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            if self.db.image_by_path(&path)?.is_some() {
                 out.known.push(path);
             } else if !out.candidates.iter().any(|c| c.path == path) {
                 let tags = tagfile::read(&path).unwrap_or_else(|e| {
@@ -138,13 +180,20 @@ impl Library {
                 continue;
             }
             let path = entry.path();
-            // `file_type` doesn't follow symlinks, so linked directories are
-            // not descended into (avoids loops); linked files are fine.
-            if entry.file_type()?.is_dir() {
+            let file_type = entry.file_type()?;
+            if file_type.is_symlink() {
+                // Linked files count when they lead inside the root (and are
+                // found under their real path); linked directories are never
+                // descended into, which also avoids loops.
+                let Ok(target) = self.resolve(&path) else { continue };
+                if target.is_file() && is_image(&target) {
+                    found.push(target);
+                }
+            } else if file_type.is_dir() {
                 if recursive && let Err(e) = self.scan_dir(&path, true, found) {
                     self.warn(&path, e);
                 }
-            } else if path.is_file() && is_image(&path) {
+            } else if file_type.is_file() && is_image(&path) {
                 found.push(path);
             }
         }
@@ -190,6 +239,13 @@ mod tests {
         Library::open(dir.join("test.db")).unwrap()
     }
 
+    /// A temporary directory, by its resolved path (paths come back resolved).
+    fn temp_root() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        (dir, root)
+    }
+
     #[test]
     fn add_image_writes_sidecars() {
         let dir = tempfile::tempdir().unwrap();
@@ -231,8 +287,8 @@ mod tests {
 
     #[test]
     fn candidates_sorts_picked_files() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
+        let (_dir, root) = temp_root();
+        let root = root.as_path();
         let known = image_file(root, "known.png");
         let new = image_file(root, "new.png");
         tagfile::write(&new, &["t"]).unwrap();
@@ -249,8 +305,8 @@ mod tests {
 
     #[test]
     fn scan_finds_new_images_with_prefilled_tags() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
+        let (_dir, root) = temp_root();
+        let root = root.as_path();
         let known = image_file(root, "known.png");
         let new = image_file(root, "new.JPG");
         tagfile::write(&new, &["from", "sidecar"]).unwrap();
@@ -268,5 +324,49 @@ mod tests {
 
         let deep: Vec<_> = lib.scan(root, true).unwrap().into_iter().map(|c| c.path).collect();
         assert_eq!(deep, [new, nested]);
+    }
+
+    #[test]
+    fn images_outside_the_root_are_refused() {
+        let (_outer, outer) = temp_root();
+        let root = outer.join("library");
+        fs::create_dir(&root).unwrap();
+        let outside = image_file(&outer, "outside.png");
+        let inside = image_file(&root, "inside.png");
+        let mut lib = library(&root);
+
+        assert!(matches!(lib.add_image(&outside, &["x"]), Err(Error::OutsideLibrary { .. })));
+        // `..` is resolved before checking.
+        let sneaky = root.join("..").join("outside.png");
+        assert!(matches!(lib.add_image(&sneaky, &["x"]), Err(Error::OutsideLibrary { .. })));
+        assert!(matches!(lib.scan(&outer, false), Err(Error::OutsideLibrary { .. })));
+
+        let c = lib.candidates(&[outside.clone(), inside.clone()]).unwrap();
+        assert_eq!(c.outside, [outside]);
+        assert_eq!(c.candidates.len(), 1);
+        lib.add_image(&inside, &["x"]).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_skips_symlinks_leading_outside() {
+        use std::os::unix::fs::symlink;
+        let (_outer, outer) = temp_root();
+        let root = outer.join("library");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        let outside = image_file(&outer, "outside.png");
+        let real = image_file(&root.join("sub"), "real.png");
+        symlink(&outside, root.join("out-link.png")).unwrap();
+        symlink(&real, root.join("in-link.png")).unwrap();
+        symlink(&outer, root.join("out-dir")).unwrap();
+
+        let mut lib = library(&root);
+        let found: Vec<_> = lib.scan(&root, true).unwrap().into_iter().map(|c| c.path).collect();
+        // The inside link and the file itself are the same image, found once.
+        assert_eq!(found, [real.clone()]);
+
+        let picked = lib.candidates(&[root.join("in-link.png"), root.join("out-link.png")]).unwrap();
+        assert_eq!(picked.candidates.iter().map(|c| &c.path).collect::<Vec<_>>(), [&real]);
+        assert_eq!(picked.outside, [root.join("out-link.png")]);
     }
 }

@@ -212,7 +212,8 @@ impl App {
             return; // already choosing, or a scan will open the add dialog
         }
         let (tx, rx) = mpsc::channel();
-        let dir = self.last_dir.clone();
+        // Images must be in the library folder, so start there.
+        let dir = self.last_dir.clone().or_else(|| Some(self.library.root().to_path_buf()));
         let ctx = self.ctx.clone();
         thread::spawn(move || {
             // Portal filters are case-sensitive globs, so `*.jpg` alone would
@@ -275,6 +276,18 @@ impl App {
         }
         if !notes.is_empty() {
             self.status = Some(format!("Skipped: {}.", notes.join(", ")));
+        }
+        if !sorted.outside.is_empty() {
+            let count = sorted.outside.len();
+            let error = format!(
+                "Error: {count} image{} outside the library folder {} not added (images must be in that folder or below it).",
+                if count == 1 { "" } else { "s" },
+                self.library.root().display()
+            );
+            self.status = Some(match self.status.take() {
+                Some(skipped) => format!("{error} {skipped}"),
+                None => error,
+            });
         }
         self.adding = AddQueue::new(sorted.candidates.into());
     }

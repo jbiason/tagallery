@@ -29,6 +29,8 @@ pub enum Error {
     NotAFile(PathBuf),
     #[error("path is not valid UTF-8: {0:?}")]
     NonUtf8Path(PathBuf),
+    #[error("{} is outside the library folder {} (images must be in the database's folder or below it)", path.display(), root.display())]
+    OutsideLibrary { path: PathBuf, root: PathBuf },
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

@@ -1,5 +1,10 @@
 //! Storage layer: a single SQLite file holding image references and tags.
-//! Images themselves stay on disk; only their (absolute) paths are kept.
+//! Images themselves stay on disk; only their paths are kept.
+//!
+//! Paths inside the database file's folder (the library *root*) are stored
+//! relative to it, with `/` separators, so the folder can be moved or
+//! synced as a whole. The API always takes and returns absolute paths.
+//! Paths outside the root (from older libraries) stay absolute.
 
 use std::path::{Path, PathBuf};
 
@@ -32,7 +37,7 @@ pub struct TagCount {
     pub count: u64,
 }
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 const SCHEMA: &str = "
 CREATE TABLE images (
@@ -54,18 +59,30 @@ CREATE INDEX image_tags_by_tag ON image_tags(tag_id, image_id);
 
 pub struct Database {
     conn: Connection,
+    /// Folder that stored relative paths are relative to (the database
+    /// file's folder, symlinks resolved). `None` for in-memory databases,
+    /// which store paths as given.
+    root: Option<PathBuf>,
 }
 
 impl Database {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Self::init(Connection::open(path)?)
+        let path = path.as_ref();
+        let conn = Connection::open(path)?;
+        let parent = std::path::absolute(path)?.parent().map(Path::to_path_buf).unwrap_or_default();
+        Self::init(conn, Some(parent.canonicalize()?))
     }
 
     pub fn open_in_memory() -> Result<Self> {
-        Self::init(Connection::open_in_memory()?)
+        Self::init(Connection::open_in_memory()?, None)
     }
 
-    fn init(conn: Connection) -> Result<Self> {
+    /// The library root: the database file's folder, symlinks resolved.
+    pub fn root(&self) -> Option<&Path> {
+        self.root.as_deref()
+    }
+
+    fn init(conn: Connection, root: Option<PathBuf>) -> Result<Self> {
         conn.pragma_update(None, "foreign_keys", true)?;
         conn.busy_timeout(std::time::Duration::from_secs(10))?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -74,16 +91,48 @@ impl Database {
                 conn.execute_batch(SCHEMA)?;
                 conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
-            1 => {
+            1..SCHEMA_VERSION => {
                 let tx = conn.unchecked_transaction()?;
-                lowercase_tags(&tx)?;
+                if version < 2 {
+                    lowercase_tags(&tx)?;
+                }
+                if version < 3
+                    && let Some(root) = &root
+                {
+                    relativize_paths(&tx, root)?;
+                }
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
                 tx.commit()?;
             }
             SCHEMA_VERSION => {}
             v => return Err(Error::UnsupportedSchema(v)),
         }
-        Ok(Self { conn })
+        Ok(Self { conn, root })
+    }
+
+    /// How `path` (absolute) is stored: relative to the root when inside it.
+    fn to_stored(&self, path: &Path) -> Result<String> {
+        match &self.root {
+            Some(root) => stored_form(path, root),
+            None => Ok(path_to_str(path)?.to_owned()),
+        }
+    }
+
+    /// The absolute path for a stored one.
+    fn from_stored(&self, stored: String) -> PathBuf {
+        match &self.root {
+            Some(root) if !Path::new(&stored).is_absolute() => {
+                // Component by component: Windows' `\\?\` paths don't accept `/`.
+                let mut path = root.clone();
+                path.extend(stored.split('/').filter(|c| !c.is_empty()));
+                path
+            }
+            _ => PathBuf::from(stored),
+        }
+    }
+
+    fn row_to_image(&self, r: &rusqlite::Row) -> rusqlite::Result<Image> {
+        Ok(Image { id: ImageId(r.get(0)?), path: self.from_stored(r.get(1)?) })
     }
 
     // ---------------------------------------------------------------- images
@@ -91,7 +140,8 @@ impl Database {
     /// Registers an image (by path) with the given tags. Tags that don't exist
     /// yet are created. If the path is already known, its tags are replaced.
     pub fn add_image(&mut self, path: &Path, tags: &[&str]) -> Result<ImageId> {
-        let path_str = path_to_str(path)?;
+        let stored = self.to_stored(path)?;
+        let path_str = stored.as_str();
         let tx = self.conn.transaction()?;
         tx.execute(
             "INSERT INTO images (path) VALUES (?1) ON CONFLICT(path) DO NOTHING",
@@ -119,7 +169,7 @@ impl Database {
     pub fn image(&self, id: ImageId) -> Result<Option<Image>> {
         Ok(self
             .conn
-            .query_row("SELECT id, path FROM images WHERE id = ?1", [id.0], row_to_image)
+            .query_row("SELECT id, path FROM images WHERE id = ?1", [id.0], |r| self.row_to_image(r))
             .optional()?)
     }
 
@@ -128,8 +178,8 @@ impl Database {
             .conn
             .query_row(
                 "SELECT id, path FROM images WHERE path = ?1",
-                [path_to_str(path)?],
-                row_to_image,
+                [self.to_stored(path)?],
+                |r| self.row_to_image(r),
             )
             .optional()?)
     }
@@ -139,7 +189,7 @@ impl Database {
     pub fn images_with_tags(&self, filter: &[TagId]) -> Result<Vec<Image>> {
         if filter.is_empty() {
             let mut stmt = self.conn.prepare("SELECT id, path FROM images ORDER BY id")?;
-            return Ok(stmt.query_map([], row_to_image)?.collect::<rusqlite::Result<_>>()?);
+            return Ok(stmt.query_map([], |r| self.row_to_image(r))?.collect::<rusqlite::Result<_>>()?);
         }
         let sql = format!(
             "SELECT i.id, i.path FROM images i
@@ -150,7 +200,7 @@ impl Database {
         let mut stmt = self.conn.prepare(&sql)?;
         let params = filter.iter().map(|t| t.0).chain([filter.len() as i64]);
         Ok(stmt
-            .query_map(params_from_iter(params), row_to_image)?
+            .query_map(params_from_iter(params), |r| self.row_to_image(r))?
             .collect::<rusqlite::Result<_>>()?)
     }
 
@@ -344,6 +394,40 @@ fn path_to_str(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| Error::NonUtf8Path(path.to_path_buf()))
 }
 
+/// `path` relative to `root` with `/` separators if it's inside it,
+/// otherwise unchanged.
+fn stored_form(path: &Path, root: &Path) -> Result<String> {
+    let Ok(relative) = path.strip_prefix(root) else { return Ok(path_to_str(path)?.to_owned()) };
+    let parts = relative
+        .components()
+        .map(|c| c.as_os_str().to_str().ok_or_else(|| Error::NonUtf8Path(path.to_path_buf())))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(parts.join("/"))
+}
+
+/// Schema 3: absolute paths inside `root` become relative. Paths are
+/// compared as written and, failing that, with symlinks resolved (when the
+/// file still exists). A path that would collide with an existing one is
+/// left as it is.
+fn relativize_paths(conn: &Connection, root: &Path) -> Result<()> {
+    let rows: Vec<(i64, String)> = conn
+        .prepare("SELECT id, path FROM images")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, stored) in rows {
+        let path = Path::new(&stored);
+        let inside = if path.starts_with(root) {
+            Some(path.to_path_buf())
+        } else {
+            path.canonicalize().ok().filter(|p| p.starts_with(root))
+        };
+        let Some(inside) = inside else { continue };
+        let Ok(relative) = stored_form(&inside, root) else { continue };
+        conn.execute("UPDATE OR IGNORE images SET path = ?2 WHERE id = ?1", params![id, relative])?;
+    }
+    Ok(())
+}
+
 fn ensure_tag(conn: &Connection, name: &str) -> Result<TagId> {
     conn.execute("INSERT INTO tags (name) VALUES (?1) ON CONFLICT(name) DO NOTHING", [name])?;
     Ok(TagId(conn.query_row("SELECT id FROM tags WHERE name = ?1", [name], |r| r.get(0))?))
@@ -368,10 +452,6 @@ fn delete_orphan_tags(conn: &Connection) -> Result<()> {
         [],
     )?;
     Ok(())
-}
-
-fn row_to_image(r: &rusqlite::Row) -> rusqlite::Result<Image> {
-    Ok(Image { id: ImageId(r.get(0)?), path: PathBuf::from(r.get::<_, String>(1)?) })
 }
 
 fn row_to_tag(r: &rusqlite::Row) -> rusqlite::Result<Tag> {
@@ -532,6 +612,56 @@ mod tests {
         db.remove_image(tree.id).unwrap();
         assert!(db.tag_by_name("tree").unwrap().is_none());
         assert_eq!(db.images_with_tags(&[tag(&db, "outdoor")]).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn paths_inside_the_root_are_stored_relative() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let file = root.join("lib.db");
+        let inside = root.join("sub").join("a.png");
+        let mut db = Database::open(&file).unwrap();
+        db.add_image(&inside, &["x"]).unwrap();
+        db.add_image(Path::new("/elsewhere/b.png"), &["x"]).unwrap();
+
+        let stored: Vec<String> = db
+            .conn
+            .prepare("SELECT path FROM images ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(stored, ["sub/a.png", "/elsewhere/b.png"]);
+
+        let paths: Vec<PathBuf> = db.images_with_tags(&[]).unwrap().into_iter().map(|i| i.path).collect();
+        assert_eq!(paths, [inside.clone(), PathBuf::from("/elsewhere/b.png")]);
+        assert!(db.image_by_path(&inside).unwrap().is_some());
+    }
+
+    #[test]
+    fn migration_makes_paths_relative() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let file = root.join("old.db");
+        let inside = format!("{}/pics/a.jpg", root.display());
+        {
+            let conn = Connection::open(&file).unwrap();
+            conn.execute_batch(SCHEMA).unwrap();
+            conn.pragma_update(None, "user_version", 2).unwrap();
+            conn.execute("INSERT INTO images (id, path) VALUES (1, ?1), (2, '/other/b.jpg')", [&inside]).unwrap();
+        }
+        let db = Database::open(&file).unwrap();
+        let stored: Vec<String> = db
+            .conn
+            .prepare("SELECT path FROM images ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(stored, ["pics/a.jpg", "/other/b.jpg"]);
+        assert_eq!(db.image(ImageId(1)).unwrap().unwrap().path, PathBuf::from(inside));
     }
 
     #[test]
