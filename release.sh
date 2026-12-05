@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Builds the Linux binary for the version in Cargo.toml and publishes it as a
-# Codeberg release, with the commits since the previous release as notes.
+# Builds the Linux binary for a version tag and publishes it as a Codeberg
+# release, with the commits since the previous release as notes.
 #
 # Before running: bump the version in Cargo.toml, commit, then
 #   git tag vX.Y.Z && git push && git push origin vX.Y.Z
 #
-# Usage: CODEBERG_TOKEN=<token> ./release.sh
+# Usage: CODEBERG_TOKEN=<token> ./release.sh [vX.Y.Z]
+# The tag defaults to the version in Cargo.toml. The build uses the files as
+# they are in the tag, not the working tree.
 # The token needs write access to repositories (Codeberg → Settings →
 # Applications → Access tokens).
 #
@@ -23,44 +25,70 @@ die() {
 : "${CODEBERG_TOKEN:?set CODEBERG_TOKEN to a Codeberg access token}"
 API=https://codeberg.org/api/v1
 REPO=$(git remote get-url origin | sed -E 's#^.*codeberg\.org[:/]##; s#\.git$##')
-VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-TAG=v$VERSION
+cargo_version() { sed -n 's/^version = "\(.*\)"/\1/p' | head -n 1; }
+TAG=${1:-v$(cargo_version <Cargo.toml)}
+SRC=target/release-src/$TAG
 NAME=tagallery-$TAG-x86_64-linux
 
-# Calls the Codeberg API; the token goes in through a file descriptor so it
-# doesn't show up in the process list.
+# Calls the Codeberg API and prints the response body. On an HTTP error,
+# shows Codeberg's message (plus `hint`, if set) and fails.
+# The token goes in through a file descriptor so it doesn't show up in the
+# process list.
 api() {
-    curl --silent --show-error --fail-with-body \
-        -H @<(printf 'Authorization: token %s\n' "$CODEBERG_TOKEN") "$@"
+    local response status body
+    response=$(curl --silent --show-error -w '\n%{http_code}' \
+        -H @<(printf 'Authorization: token %s\n' "$CODEBERG_TOKEN") "$@") \
+        || die "couldn't reach Codeberg"
+    status=${response##*$'\n'}
+    body=${response%$'\n'*}
+    if [ "$status" -ge 400 ]; then
+        message=$(jq -r '.message // empty' <<<"$body" 2>/dev/null || true)
+        die "Codeberg answered HTTP $status: ${message:-$body}${hint:+$'\n'$hint}"
+    fi
+    printf '%s' "$body"
 }
+
+# Only the HTTP status of a GET request.
+api_status() {
+    curl --silent -o /dev/null -w '%{http_code}' \
+        -H @<(printf 'Authorization: token %s\n' "$CODEBERG_TOKEN") "$1" || true
+}
+
+no_write="A 404 here usually means the token can't write to the repository: give it
+\"Read and write\" access to Repository (Codeberg → Settings → Applications)."
 
 # ------------------------------------------------------------------ checks
 
-[ -z "$(git status --porcelain)" ] || die "the working tree has uncommitted changes"
 git rev-parse -q --verify "refs/tags/$TAG" >/dev/null \
-    || die "tag $TAG doesn't exist (Cargo.toml says $VERSION); create it with: git tag $TAG"
-[ "$(git rev-parse "$TAG^{commit}")" = "$(git rev-parse HEAD)" ] \
-    || die "tag $TAG doesn't point at the current commit"
+    || die "tag $TAG doesn't exist; create it with: git tag $TAG"
+tagged=$(git show "$TAG:Cargo.toml" | cargo_version)
+[ "v$tagged" = "$TAG" ] || die "Cargo.toml in $TAG says version $tagged"
 remote_tag=$(git ls-remote --tags origin "refs/tags/$TAG" | cut -f1)
 [ -n "$remote_tag" ] || die "tag $TAG isn't on Codeberg yet; push it with: git push origin $TAG"
 [ "$remote_tag" = "$(git rev-parse "$TAG")" ] || die "tag $TAG on Codeberg differs from the local one"
-status=$(api -o /dev/null -w '%{http_code}' "$API/repos/$REPO/releases/tags/$TAG" || true)
+status=$(api_status "$API/repos/$REPO")
+[ "$status" != 401 ] || die "Codeberg doesn't accept the token (HTTP 401); check CODEBERG_TOKEN"
+[ "$status" = 200 ] || die "couldn't look up $REPO on Codeberg (HTTP $status)"
+status=$(api_status "$API/repos/$REPO/releases/tags/$TAG")
 [ "$status" = 404 ] || die "Codeberg already has a release for $TAG (or the API failed: HTTP $status)"
 
 # ------------------------------------------------------------------- build
 
 echo "Building $TAG…"
+rm -rf "$SRC"
+mkdir -p "$SRC"
+git archive "$TAG" | tar -x -C "$SRC"
 podman run --rm \
-    -v "$PWD":/src -w /src \
+    -v "$PWD":/src -w "/src/$SRC" \
     -v tagallery-cargo-registry:/usr/local/cargo/registry \
-    -e CARGO_TARGET_DIR=target/bookworm \
+    -e CARGO_TARGET_DIR=/src/target/bookworm \
     docker.io/library/rust:bookworm \
     sh -c 'cargo test --release --locked && cargo build --release --locked'
 
 rm -rf "dist/$NAME" "dist/$NAME.tar.gz" "dist/$NAME.tar.gz.sha256"
 mkdir -p "dist/$NAME"
-cp target/bookworm/release/tagallery README.md \
-    assets/tagallery.desktop assets/tagallery.svg assets/tagallery.png "dist/$NAME/"
+cp target/bookworm/release/tagallery "$SRC/README.md" \
+    "$SRC"/assets/tagallery.{desktop,svg,png} "dist/$NAME/"
 tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
 (cd dist && sha256sum "$NAME.tar.gz" >"$NAME.tar.gz.sha256")
 
@@ -74,12 +102,13 @@ fi
 
 echo "Creating the release on Codeberg…"
 release=$(jq -n --arg tag "$TAG" --arg notes "$notes" '{tag_name: $tag, name: $tag, body: $notes}')
-id=$(api -X POST -H 'Content-Type: application/json' -d "$release" \
-    "$API/repos/$REPO/releases" | jq -r .id)
+created=$(hint=$no_write api -X POST -H 'Content-Type: application/json' -d "$release" \
+    "$API/repos/$REPO/releases")
+id=$(jq -r .id <<<"$created")
 
 for file in "dist/$NAME.tar.gz" "dist/$NAME.tar.gz.sha256"; do
     echo "Uploading $(basename "$file")…"
-    api -X POST -F "attachment=@$file" \
+    hint=$no_write api -X POST -F "attachment=@$file" \
         "$API/repos/$REPO/releases/$id/assets?name=$(basename "$file")" >/dev/null
 done
 
