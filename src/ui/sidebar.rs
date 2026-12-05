@@ -2,7 +2,8 @@
 //! of related tags (every tag when no filter is active) to narrow it down.
 //!
 //! Keys: Ctrl+F focuses the search box; Enter adds the first match; Esc
-//! clears the search.
+//! clears the search. A, R and M trigger the buttons at the bottom while no
+//! text field has focus.
 
 use eframe::egui::{self, Id, Key, Modifiers, RichText};
 use tagallery::db::{Tag, TagId};
@@ -57,6 +58,9 @@ impl Sidebar {
         if shortcuts && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
             ui.memory_mut(|m| m.request_focus(search_id));
         }
+        if shortcuts && !ui.ctx().text_edit_focused() {
+            action = action.or_else(|| button_shortcut(ui));
+        }
         let matches = gallery.related_matching(&self.query);
         let search = ui.add(
             egui::TextEdit::singleline(&mut self.query)
@@ -80,16 +84,17 @@ impl Sidebar {
         egui::Panel::bottom("sidebar-actions").show(ui, |ui| {
             ui.add_space(4.0);
             // Full-width buttons, stacked, so they line up at any sidebar width.
-            let wide = |ui: &mut egui::Ui, text: &str| {
-                ui.add(egui::Button::new(text).min_size(egui::vec2(ui.available_width(), 0.0)))
+            let wide = |ui: &mut egui::Ui, text: &str, key: &str| {
+                let button = egui::Button::new(text).shortcut_text(key);
+                ui.add(button.min_size(egui::vec2(ui.available_width(), 0.0)))
             };
-            if wide(ui, "Add images…").clicked() {
+            if wide(ui, "Add images…", "A").clicked() {
                 action = Some(Action::AddImages);
             }
-            if wide(ui, "Rename tag…").clicked() {
+            if wide(ui, "Rename tag…", "R").clicked() {
                 action = Some(Action::Rename(None));
             }
-            if wide(ui, "Move images…").on_hover_text("Move all images from one tag to another").clicked() {
+            if wide(ui, "Move images…", "M").on_hover_text("Move all images from one tag to another").clicked() {
                 action = Some(Action::MoveImages);
             }
             ui.add_space(2.0);
@@ -125,4 +130,23 @@ impl Sidebar {
         }
         action
     }
+}
+
+/// A, R and M: the same as the buttons at the bottom of the sidebar.
+fn button_shortcut(ui: &egui::Ui) -> Option<Action> {
+    ui.input_mut(|i| {
+        let action = if i.consume_key(Modifiers::NONE, Key::A) {
+            Action::AddImages
+        } else if i.consume_key(Modifiers::NONE, Key::R) {
+            Action::Rename(None)
+        } else if i.consume_key(Modifiers::NONE, Key::M) {
+            Action::MoveImages
+        } else {
+            return None;
+        };
+        // The key also arrives as a text event; drop it so the dialog's
+        // freshly focused text box doesn't start with that letter.
+        i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
+        Some(action)
+    })
 }

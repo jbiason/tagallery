@@ -107,6 +107,9 @@ image comes back with its tags.
 | Ctrl+F   | Focus the tag search   |
 | Enter    | Add the first matching tag to the filter |
 | Esc      | Clear the search       |
+| A        | Add images (outside the search box) |
+| R        | Rename a tag (outside the search box) |
+| M        | Move images between tags (outside the search box) |
 
 **Full view**
 
