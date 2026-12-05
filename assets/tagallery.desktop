@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Tagallery
+Comment=Tag-based image viewer
+Exec=tagallery
+Icon=tagallery
+Terminal=false
+Categories=Graphics;Viewer;
+StartupWMClass=tagallery

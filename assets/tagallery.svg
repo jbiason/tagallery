@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4f8fd8"/>
+      <stop offset="1" stop-color="#9cc8f2"/>
+    </linearGradient>
+    <clipPath id="photo">
+      <rect x="36" y="40" width="168" height="136" rx="10"/>
+    </clipPath>
+  </defs>
+  <!-- back photo -->
+  <rect x="52" y="22" width="180" height="148" rx="16" fill="#d8dde6" transform="rotate(8 142 96)"/>
+  <!-- front photo frame -->
+  <rect x="22" y="26" width="196" height="164" rx="18" fill="#f7f8fa" stroke="#c4cad4" stroke-width="2"/>
+  <g clip-path="url(#photo)">
+    <rect x="36" y="40" width="168" height="136" fill="url(#sky)"/>
+    <circle cx="160" cy="80" r="16" fill="#ffd25a"/>
+    <path d="M36 176 L92 104 L128 146 L152 120 L204 176 Z" fill="#3f9b5f"/>
+    <path d="M92 104 L108 125 L98 122 L88 130 L80 120 Z" fill="#eaf3ec"/>
+  </g>
+  <!-- tag -->
+  <g transform="rotate(-30 176 186)">
+    <path d="M128 160 H210 a10 10 0 0 1 10 10 V202 a10 10 0 0 1 -10 10 H128 L102 186 Z"
+          fill="#f2994a" stroke="#c8661c" stroke-width="3" stroke-linejoin="round"/>
+    <circle cx="124" cy="186" r="7" fill="#f7f8fa" stroke="#c8661c" stroke-width="3"/>
+    <rect x="144" y="180" width="60" height="5" rx="2.5" fill="#fff" opacity="0.85"/>
+    <rect x="144" y="191" width="40" height="5" rx="2.5" fill="#fff" opacity="0.85"/>
+  </g>
+</svg>

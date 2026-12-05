@@ -60,7 +60,12 @@ fn main() -> anyhow::Result<()> {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title(ui::APP_TITLE)
-            .with_inner_size([1200.0, 800.0]),
+            .with_inner_size([1200.0, 800.0])
+            .with_app_id("tagallery")
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/tagallery.png"))
+                    .expect("embedded icon is a valid PNG"),
+            ),
         ..Default::default()
     };
     eframe::run_native(

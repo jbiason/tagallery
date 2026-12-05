@@ -47,6 +47,22 @@ cargo build --release
 The binary ends up in `target/release/tagallery`. No database server or
 anything else to install.
 
+### Desktop entry and icon
+
+To start Tagallery from your application menu and show its icon in the
+taskbar, install the desktop entry and the icon:
+
+```sh
+install -Dm755 target/release/tagallery ~/.local/bin/tagallery
+install -Dm644 assets/tagallery.svg ~/.local/share/icons/hicolor/scalable/apps/tagallery.svg
+install -Dm644 assets/tagallery.desktop ~/.local/share/applications/tagallery.desktop
+```
+
+The desktop entry runs `tagallery`, so `~/.local/bin` must be in your
+`PATH` (or put the binary somewhere else that is). The icon is also built
+into the binary, but Wayland desktops ignore that and only show the icon
+from an installed desktop entry.
+
 ## Usage
 
 ```sh
