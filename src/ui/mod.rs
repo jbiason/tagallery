@@ -57,6 +57,21 @@ impl AddQueue {
     }
 }
 
+/// What the native file dialog returned (`None`: cancelled).
+enum Picked {
+    Files(Option<Vec<PathBuf>>),
+    Folder(Option<PathBuf>),
+}
+
+/// A folder scan running on its own thread.
+struct Scan {
+    folder: PathBuf,
+    result: Receiver<ScanResult>,
+}
+
+/// New images found (or the error, as text), plus warnings.
+type ScanResult = (Result<Vec<ScanCandidate>, String>, Vec<String>);
+
 /// Editing the tags of the image opened in full view.
 struct EditTags {
     image: ImageId,
@@ -82,7 +97,11 @@ pub struct App {
     editing: Option<EditTags>,
     tool: Option<ToolDialog>,
     /// Pending native file dialog (runs on its own thread).
-    picker: Option<Receiver<Option<Vec<PathBuf>>>>,
+    picker: Option<Receiver<Picked>>,
+    /// Folder picked with "Add folder…", waiting for the user to choose
+    /// whether subfolders are included.
+    folder: Option<PathBuf>,
+    scan: Option<Scan>,
     /// Directory the file dialog starts in (last one used).
     last_dir: Option<PathBuf>,
     /// Tag names of the image open in full view (cached per image).
@@ -118,6 +137,8 @@ impl App {
             editing: None,
             tool: None,
             picker: None,
+            folder: None,
+            scan: None,
             last_dir: None,
             open_tags: None,
             last_viewed: None,
@@ -128,7 +149,7 @@ impl App {
     }
 
     fn dialog_open(&self) -> bool {
-        self.adding.is_some() || self.editing.is_some() || self.tool.is_some()
+        self.adding.is_some() || self.editing.is_some() || self.tool.is_some() || self.folder.is_some()
     }
 
     fn report<T>(&mut self, result: tagallery::Result<T>) -> Option<T> {
@@ -159,7 +180,11 @@ impl App {
                 return;
             }
             sidebar::Action::AddImages => {
-                self.open_picker();
+                self.open_picker(false);
+                return;
+            }
+            sidebar::Action::AddFolder => {
+                self.open_picker(true);
                 return;
             }
             sidebar::Action::MoveImages => {
@@ -172,10 +197,11 @@ impl App {
         self.report(result);
     }
 
-    /// Opens the native file dialog without blocking the UI.
-    fn open_picker(&mut self) {
-        if self.picker.is_some() {
-            return; // already open
+    /// Opens the native file dialog, for images or for a folder, without
+    /// blocking the UI.
+    fn open_picker(&mut self, folder: bool) {
+        if self.picker.is_some() || self.scan.is_some() {
+            return; // already choosing, or a scan will open the add dialog
         }
         let (tx, rx) = mpsc::channel();
         let dir = self.last_dir.clone();
@@ -186,18 +212,24 @@ impl App {
             // anything else (unsupported picks are skipped and reported).
             let extensions: Vec<String> =
                 IMAGE_EXTENSIONS.iter().flat_map(|e| [e.to_string(), e.to_uppercase()]).collect();
-            let mut dialog = rfd::FileDialog::new()
-                .set_title("Add images")
-                .add_filter("Images", &extensions)
-                .add_filter("All files", &["*"]);
+            let mut dialog = rfd::FileDialog::new();
             if let Some(dir) = dir {
                 dialog = dialog.set_directory(dir);
             }
-            let _ = tx.send(dialog.pick_files());
+            let picked = if folder {
+                Picked::Folder(dialog.set_title("Add folder").pick_folder())
+            } else {
+                let dialog = dialog
+                    .set_title("Add images")
+                    .add_filter("Images", &extensions)
+                    .add_filter("All files", &["*"]);
+                Picked::Files(dialog.pick_files())
+            };
+            let _ = tx.send(picked);
             ctx.request_repaint();
         });
         self.picker = Some(rx);
-        self.status = Some("Choosing images…".into());
+        self.status = Some(if folder { "Choosing a folder…" } else { "Choosing images…" }.into());
     }
 
     fn poll_picker(&mut self) {
@@ -213,7 +245,15 @@ impl App {
         };
         self.picker = None;
         self.status = None;
-        let Some(paths) = picked.filter(|p| !p.is_empty()) else { return };
+        let paths = match picked {
+            Picked::Files(paths) => paths,
+            Picked::Folder(folder) => {
+                self.last_dir = folder.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+                self.folder = folder;
+                return;
+            }
+        };
+        let Some(paths) = paths.filter(|p| !p.is_empty()) else { return };
         self.last_dir = paths[0].parent().map(Path::to_path_buf);
 
         let result = self.library.candidates(&paths);
@@ -229,6 +269,92 @@ impl App {
             self.status = Some(format!("Skipped: {}.", notes.join(", ")));
         }
         self.adding = AddQueue::new(sorted.candidates.into());
+    }
+
+    /// Asks whether a picked folder's subfolders are included, then scans it.
+    fn folder_ui(&mut self, ctx: &egui::Context) {
+        let Some(folder) = &self.folder else { return };
+        let mut recursive = None;
+        let modal = egui::Modal::new(egui::Id::unique("add-folder-dialog")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.heading("Add folder");
+            ui.add_space(8.0);
+            ui.add(egui::Label::new(folder.display().to_string()).wrap());
+            ui.add_space(8.0);
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("This folder only").clicked() {
+                    recursive = Some(false);
+                }
+                if ui.button("Include subfolders").clicked() {
+                    recursive = Some(true);
+                }
+                if ui.button("Cancel").clicked() {
+                    ui.close();
+                }
+            });
+        });
+        let Some(recursive) = recursive else {
+            if modal.should_close() {
+                self.folder = None;
+            }
+            return;
+        };
+        let folder = self.folder.take().expect("folder present");
+        self.start_scan(folder, recursive);
+    }
+
+    /// Scans on a separate thread, with its own database connection, so a
+    /// big folder doesn't freeze the window.
+    fn start_scan(&mut self, folder: PathBuf, recursive: bool) {
+        let (tx, rx) = mpsc::channel();
+        let db_path = self.db_path.clone();
+        let dir = folder.clone();
+        let ctx = self.ctx.clone();
+        thread::spawn(move || {
+            let result = Library::open(&db_path).and_then(|mut library| {
+                let found = library.scan(&dir, recursive);
+                Ok((found, library.take_warnings()))
+            });
+            let sent = match result {
+                Ok((found, warnings)) => (found.map_err(|e| e.to_string()), warnings),
+                Err(e) => (Err(e.to_string()), Vec::new()),
+            };
+            let _ = tx.send(sent);
+            ctx.request_repaint();
+        });
+        self.status = Some(format!("Scanning {}…", folder.display()));
+        self.scan = Some(Scan { folder, result: rx });
+    }
+
+    /// Picks up a finished scan, waiting while another dialog is open so the
+    /// add dialog doesn't open on top of it.
+    fn poll_scan(&mut self) {
+        let Some(scan) = &self.scan else { return };
+        if self.dialog_open() {
+            return;
+        }
+        let (found, warnings) = match scan.result.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => (Err("the scan stopped unexpectedly".into()), Vec::new()),
+            Ok(result) => result,
+        };
+        let folder = self.scan.take().expect("scan present").folder;
+        let mut status = match &found {
+            Err(e) => format!("Error: {e}"),
+            Ok(found) if found.is_empty() => format!("No new images in {}.", folder.display()),
+            Ok(_) => String::new(),
+        };
+        if !warnings.is_empty() {
+            if !status.is_empty() {
+                status.push(' ');
+            }
+            status.push_str(&format!("Warning: {}", warnings.join("; ")));
+        }
+        self.status = (!status.is_empty()).then_some(status);
+        if let Ok(found) = found {
+            self.adding = AddQueue::new(found.into());
+        }
     }
 
     fn tool_ui(&mut self, ctx: &egui::Context) {
@@ -515,6 +641,7 @@ impl eframe::App for App {
         self.thumbs.begin_frame(&ctx);
         self.viewer.begin_frame(&ctx);
         self.poll_picker();
+        self.poll_scan();
 
         if self.gallery.selected().is_some() {
             self.full_view_ui(ui);
@@ -526,5 +653,6 @@ impl eframe::App for App {
         self.editing_ui(&ctx);
         self.update_title(&ctx);
         self.tool_ui(&ctx);
+        self.folder_ui(&ctx);
     }
 }

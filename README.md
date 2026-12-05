@@ -66,8 +66,9 @@ tagallery scan -r ~/Pictures            # include subdirectories
 tagallery scan -r --no-gui ~/Pictures
 ```
 
-Images can also be added from inside the app with **Add images…** in the
-sidebar.
+Images can also be added from inside the app: **Add images…** in the
+sidebar picks files, and **Add folder…** works like `scan`, asking whether
+to include subfolders.
 
 ### Tagging before importing
 
@@ -108,6 +109,7 @@ image comes back with its tags.
 | Enter    | Add the first matching tag to the filter |
 | Esc      | Clear the search       |
 | A        | Add images (outside the search box) |
+| D        | Add a folder (outside the search box) |
 | R        | Rename a tag (outside the search box) |
 | M        | Move images between tags (outside the search box) |
 

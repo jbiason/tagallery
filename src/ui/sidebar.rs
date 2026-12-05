@@ -2,8 +2,8 @@
 //! of related tags (every tag when no filter is active) to narrow it down.
 //!
 //! Keys: Ctrl+F focuses the search box; Enter adds the first match; Esc
-//! clears the search. A, R and M trigger the buttons at the bottom while no
-//! text field has focus.
+//! clears the search. A, D, R and M trigger the buttons at the bottom while
+//! no text field has focus.
 
 use eframe::egui::{self, Id, Key, Modifiers, RichText};
 use tagallery::db::{Tag, TagId};
@@ -17,6 +17,7 @@ pub enum Action {
     Rename(Option<TagId>),
     MoveImages,
     AddImages,
+    AddFolder,
 }
 
 #[derive(Default)]
@@ -91,6 +92,9 @@ impl Sidebar {
             if wide(ui, "Add images…", "A").clicked() {
                 action = Some(Action::AddImages);
             }
+            if wide(ui, "Add folder…", "D").clicked() {
+                action = Some(Action::AddFolder);
+            }
             if wide(ui, "Rename tag…", "R").clicked() {
                 action = Some(Action::Rename(None));
             }
@@ -132,11 +136,13 @@ impl Sidebar {
     }
 }
 
-/// A, R and M: the same as the buttons at the bottom of the sidebar.
+/// A, D, R and M: the same as the buttons at the bottom of the sidebar.
 fn button_shortcut(ui: &egui::Ui) -> Option<Action> {
     ui.input_mut(|i| {
         let action = if i.consume_key(Modifiers::NONE, Key::A) {
             Action::AddImages
+        } else if i.consume_key(Modifiers::NONE, Key::D) {
+            Action::AddFolder
         } else if i.consume_key(Modifiers::NONE, Key::R) {
             Action::Rename(None)
         } else if i.consume_key(Modifiers::NONE, Key::M) {
