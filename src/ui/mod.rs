@@ -84,6 +84,8 @@ pub const APP_TITLE: &str = "Tagallery";
 
 /// Seconds the full-view info bar stays visible after the mouse moves.
 const OVERLAY_SECONDS: f32 = 2.0;
+/// Height of the full view's bottom info bar.
+const OVERLAY_BAR_HEIGHT: f32 = 32.0;
 
 pub struct App {
     ctx: egui::Context,
@@ -452,8 +454,9 @@ impl App {
         self.viewer.focus(ui.ctx(), &path, &neighbours);
 
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-            self.viewer.show(ui, &path, &mut self.thumbs);
-            self.overlay(ui, index);
+            let shown = self.viewer.show(ui, &path, &mut self.thumbs);
+            let bar_visible = self.overlay(ui, index);
+            self.tag_strip(ui, index, shown.unwrap_or(ui.max_rect()), bar_visible);
         });
 
         if !self.dialog_open() {
@@ -497,25 +500,25 @@ impl App {
         self.viewer.clear();
     }
 
-    /// Bottom info bar, shown while the mouse moves.
-    fn overlay(&mut self, ui: &mut egui::Ui, index: usize) {
+    /// Bottom info bar, shown while the mouse moves. Returns whether it was
+    /// drawn.
+    fn overlay(&mut self, ui: &mut egui::Ui, index: usize) -> bool {
         let idle = ui.input(|i| i.pointer.time_since_last_movement());
         if idle > OVERLAY_SECONDS && !self.dialog_open() {
-            return;
+            return false;
         }
         ui.ctx().request_repaint_after_secs(OVERLAY_SECONDS - idle + 0.05);
 
         let image = &self.gallery.images()[index];
-        let (id, name) = (image.id, image.path.file_name().unwrap_or_default().to_string_lossy().into_owned());
+        let name = image.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let total = self.gallery.images().len();
-        let tags = self.tags_of(id).join(", ");
 
         let rect = ui.max_rect();
-        let bar = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - 32.0), rect.max);
+        let bar = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - OVERLAY_BAR_HEIGHT), rect.max);
         let painter = ui.painter();
         painter.rect_filled(bar, 0.0, egui::Color32::from_black_alpha(170));
         let font = egui::FontId::proportional(14.0);
-        let left = format!("{name}   {}/{total}   {}", index + 1, if tags.is_empty() { "(no tags)" } else { &tags });
+        let left = format!("{name}   {}/{total}", index + 1);
         painter.text(bar.left_center() + egui::vec2(12.0, 0.0), egui::Align2::LEFT_CENTER, left, font.clone(), egui::Color32::WHITE);
         painter.text(
             bar.right_center() - egui::vec2(12.0, 0.0),
@@ -524,6 +527,38 @@ impl App {
             font,
             egui::Color32::GRAY,
         );
+        true
+    }
+
+    /// The open image's tags, left to right along the bottom of `area` (the
+    /// image itself), with a drop shadow so they stay readable on light
+    /// pictures. Lifted above the info bar while that is visible.
+    fn tag_strip(&mut self, ui: &mut egui::Ui, index: usize, area: egui::Rect, bar_visible: bool) {
+        const MARGIN: f32 = 12.0;
+        let id = self.gallery.images()[index].id;
+        let tags = self.tags_of(id);
+        if tags.is_empty() {
+            return;
+        }
+        let text = tags.join("   ");
+
+        let view = ui.max_rect();
+        let mut bottom = area.bottom().min(view.bottom()) - MARGIN;
+        if bar_visible {
+            bottom = bottom.min(view.bottom() - OVERLAY_BAR_HEIGHT - MARGIN);
+        }
+        let painter = ui.painter();
+        let wrap = (area.width() - 2.0 * MARGIN).max(100.0);
+        let galley = painter.layout(text, egui::FontId::proportional(18.0), egui::Color32::WHITE, wrap);
+        let pos = egui::pos2(area.left().max(view.left()) + MARGIN, bottom - galley.size().y);
+        for (offset, alpha) in [(2.0, 90), (1.0, 220)] {
+            painter.galley_with_override_text_color(
+                pos + egui::vec2(offset, offset),
+                galley.clone(),
+                egui::Color32::from_black_alpha(alpha),
+            );
+        }
+        painter.galley(pos, galley, egui::Color32::WHITE);
     }
 
     fn tags_of(&mut self, id: ImageId) -> &[String] {

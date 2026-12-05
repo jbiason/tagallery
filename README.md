@@ -22,7 +22,8 @@ rather than by digging through folders.
 - **Filter by tags.** The sidebar narrows the grid to images that have every
   tag in the filter, and suggests related tags found on the matching images.
 - **Full view.** Click a thumbnail to open it filling the window, then move
-  through the filtered images with the arrow keys.
+  through the filtered images with the arrow keys. The image's tags are
+  shown along its bottom edge.
 - **Tag maintenance.** Rename a tag, or move every image from one tag to
   another.
 - **Formats:** JPEG, PNG, WebP, GIF (animated too), BMP and TIFF.

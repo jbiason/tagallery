@@ -101,15 +101,16 @@ impl Viewer {
         }
     }
 
-    /// Draws `path` filling `ui`'s whole area.
-    pub fn show(&mut self, ui: &mut egui::Ui, path: &Path, thumbs: &mut ThumbnailCache) {
-        self.paint(ui, ui.max_rect(), path, thumbs, true);
+    /// Draws `path` filling `ui`'s whole area. Returns where the image
+    /// (or its placeholder thumbnail) ended up, if anything was drawn.
+    pub fn show(&mut self, ui: &mut egui::Ui, path: &Path, thumbs: &mut ThumbnailCache) -> Option<Rect> {
+        self.paint(ui, ui.max_rect(), path, thumbs, true)
     }
 
     /// Draws `path` fitted into `rect` on a black background. While it
     /// decodes, its thumbnail is shown; `persist_thumb` says whether that
     /// thumbnail may be written as a `.tmb_` file (false for images not in
-    /// the library yet).
+    /// the library yet). Returns the area the image covers, if any.
     pub fn paint(
         &mut self,
         ui: &mut egui::Ui,
@@ -117,7 +118,7 @@ impl Viewer {
         path: &Path,
         thumbs: &mut ThumbnailCache,
         persist_thumb: bool,
-    ) {
+    ) -> Option<Rect> {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::BLACK);
 
@@ -128,7 +129,7 @@ impl Viewer {
                 if let Some(wait) = wait {
                     ui.ctx().request_repaint_after(wait);
                 }
-                paint_fitted(&painter, rect, texture);
+                Some(paint_fitted(&painter, rect, texture))
             }
             Some(Slot::Failed(err)) => {
                 painter.text(
@@ -138,16 +139,19 @@ impl Viewer {
                     FontId::proportional(18.0),
                     ui.visuals().warn_fg_color,
                 );
+                None
             }
             Some(Slot::Loading) | None => {
                 // Upscaled thumbnail as a placeholder while decoding.
                 let thumb = if persist_thumb { thumbs.get(path) } else { thumbs.preview(path) };
-                if let Thumbnail::Ready(texture) = thumb {
-                    paint_fitted(&painter, rect, texture);
-                }
+                let shown = match thumb {
+                    Thumbnail::Ready(texture) => Some(paint_fitted(&painter, rect, texture)),
+                    _ => None,
+                };
                 let corner = Rect::from_min_size(rect.right_top() + Vec2::new(-40.0, 16.0), Vec2::splat(24.0));
                 // Painted, not laid out: `ui.put` would move the layout cursor.
                 egui::Spinner::new().paint_at(ui, corner);
+                shown
             }
         }
     }
@@ -170,11 +174,13 @@ fn current_frame(loaded: &Loaded, elapsed: f64) -> (&TextureHandle, Option<Durat
     (texture, Some(*delay))
 }
 
-fn paint_fitted(painter: &egui::Painter, area: Rect, texture: &TextureHandle) {
+fn paint_fitted(painter: &egui::Painter, area: Rect, texture: &TextureHandle) -> Rect {
     let size = texture.resolution_vec2();
     let scale = (area.width() / size.x).min(area.height() / size.y);
     let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-    painter.image(texture.id(), Rect::from_center_size(area.center(), size * scale), uv, Color32::WHITE);
+    let rect = Rect::from_center_size(area.center(), size * scale);
+    painter.image(texture.id(), rect, uv, Color32::WHITE);
+    rect
 }
 
 fn decode(path: &Path, max_side: u32) -> Decoded {
