@@ -40,6 +40,25 @@ rather than by digging through folders.
   or KDE Plasma's general and fixed-width fonts. Elsewhere it falls back to
   the system's default fonts (via fontconfig on Linux) at egui's sizes.
 
+## Download
+
+Ready-made Linux binaries (x86_64) are on the
+[releases page](https://codeberg.org/jbiason/tagallery/releases). Each
+release has a `.tar.gz` with the binary, the desktop entry and the icons, plus
+a `.sha256` file to check the download. The binary needs glibc 2.35 or newer
+(Ubuntu 22.04, Debian 12, Fedora 36 or later; current SteamOS works too).
+
+```sh
+sha256sum -c tagallery-v1.0.0-x86_64-linux.tar.gz.sha256
+tar xzf tagallery-v1.0.0-x86_64-linux.tar.gz
+cd tagallery-v1.0.0-x86_64-linux
+./tagallery
+```
+
+To install it with the menu entry and icon, see
+[Desktop entry and icon](#desktop-entry-and-icon), using the files from the
+archive instead of the `target/release` and `assets` paths.
+
 ## Building
 
 You'll need a recent stable Rust toolchain (the code uses the 2024 edition)
@@ -51,6 +70,13 @@ cargo build --release
 
 The binary ends up in `target/release/tagallery`. No database server or
 anything else to install.
+
+Versions follow [semantic versioning](https://semver.org). To publish a
+release, bump the version in `Cargo.toml`, commit, tag it as `vX.Y.Z`, push
+the commit and the tag, and run `CODEBERG_TOKEN=<token> ./release.sh`. The
+token needs read and write access to the repository. The script builds the
+tag in a Debian bookworm container with podman and uploads the archive to
+Codeberg.
 
 ### Desktop entry and icon
 
@@ -151,6 +177,9 @@ image comes back with its tags.
 | D        | Add a folder (outside the search box) |
 | R        | Rename a tag (outside the search box) |
 | M        | Move images between tags (outside the search box) |
+| Page Up / Page Down | Scroll by a screenful of rows (outside the search box) |
+| ↑ / ↓    | Scroll a little (outside the search box) |
+| Home / End | Jump to the top / bottom (outside the search box) |
 
 **Full view**
 
