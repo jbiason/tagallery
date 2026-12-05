@@ -1,6 +1,7 @@
 //! egui front end. All data logic lives in the `tagallery` core crate; this
 //! module only renders it and translates input into core calls.
 
+mod fonts;
 mod grid;
 mod loader;
 mod sidebar;
@@ -104,6 +105,7 @@ impl App {
         to_add: Vec<ScanCandidate>,
     ) -> anyhow::Result<Self> {
         let ctx = &cc.egui_ctx;
+        fonts::install_system_fonts(ctx);
         Ok(Self {
             ctx: ctx.clone(),
             db_path,
