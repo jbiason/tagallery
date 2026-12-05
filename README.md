@@ -178,7 +178,7 @@ image comes back with its tags.
 | D        | Add a folder (outside the search box) |
 | R        | Rename a tag (outside the search box) |
 | M        | Move images between tags (outside the search box) |
-| Page Up / Page Down | Scroll by a screenful of rows (outside the search box) |
+| Page Up / Page Down | Scroll by a screenful of rows |
 | ↑ / ↓    | Scroll a little (outside the search box) |
 | Home / End | Jump to the top / bottom (outside the search box) |
 

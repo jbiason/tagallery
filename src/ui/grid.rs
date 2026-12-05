@@ -75,10 +75,10 @@ pub fn show(
 /// Scroll amount for the pressed scrolling key, in `scroll_with_delta` terms
 /// (negative moves the content up, i.e. scrolls down).
 fn scroll_keys(ui: &egui::Ui, row: f32, viewport: f32, rows: usize) -> f32 {
-    // Leave the keys alone while a text box (e.g. the sidebar search) has focus.
-    if ui.memory(|m| m.focused().is_some()) {
-        return 0.0;
-    }
+    // While a text box has focus (the sidebar search keeps it after adding a
+    // tag), the arrows and Home/End move its cursor. A single-line box has no
+    // use for Page Up/Down, so those always scroll the grid.
+    let typing = ui.ctx().text_edit_focused();
     // A page is every fully visible row, so nothing is skipped.
     let page = ((viewport + GAP) / row).floor().max(1.0) * row;
     let everything = rows as f32 * row;
@@ -88,6 +88,8 @@ fn scroll_keys(ui: &egui::Ui, row: f32, viewport: f32, rows: usize) -> f32 {
             -page
         } else if pressed(Key::PageUp) {
             page
+        } else if typing {
+            0.0
         } else if pressed(Key::ArrowDown) {
             -row * ARROW_STEP
         } else if pressed(Key::ArrowUp) {
