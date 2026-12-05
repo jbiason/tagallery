@@ -119,7 +119,7 @@ impl Database {
     }
 
     /// The absolute path for a stored one.
-    fn from_stored(&self, stored: String) -> PathBuf {
+    fn resolve_stored(&self, stored: String) -> PathBuf {
         match &self.root {
             Some(root) if !Path::new(&stored).is_absolute() => {
                 // Component by component: Windows' `\\?\` paths don't accept `/`.
@@ -132,7 +132,7 @@ impl Database {
     }
 
     fn row_to_image(&self, r: &rusqlite::Row) -> rusqlite::Result<Image> {
-        Ok(Image { id: ImageId(r.get(0)?), path: self.from_stored(r.get(1)?) })
+        Ok(Image { id: ImageId(r.get(0)?), path: self.resolve_stored(r.get(1)?) })
     }
 
     // ---------------------------------------------------------------- images

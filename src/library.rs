@@ -363,7 +363,7 @@ mod tests {
         let mut lib = library(&root);
         let found: Vec<_> = lib.scan(&root, true).unwrap().into_iter().map(|c| c.path).collect();
         // The inside link and the file itself are the same image, found once.
-        assert_eq!(found, [real.clone()]);
+        assert_eq!(found, std::slice::from_ref(&real));
 
         let picked = lib.candidates(&[root.join("in-link.png"), root.join("out-link.png")]).unwrap();
         assert_eq!(picked.candidates.iter().map(|c| &c.path).collect::<Vec<_>>(), [&real]);

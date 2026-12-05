@@ -333,9 +333,9 @@ impl App {
         let dir = folder.clone();
         let ctx = self.ctx.clone();
         thread::spawn(move || {
-            let result = Library::open(&db_path).and_then(|mut library| {
+            let result = Library::open(&db_path).map(|mut library| {
                 let found = library.scan(&dir, recursive);
-                Ok((found, library.take_warnings()))
+                (found, library.take_warnings())
             });
             let sent = match result {
                 Ok((found, warnings)) => (found.map_err(|e| e.to_string()), warnings),
