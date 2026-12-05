@@ -80,7 +80,7 @@ struct EditTags {
 }
 
 /// Window title; the open image's path is appended in full view.
-pub const APP_TITLE: &str = "Tagallery";
+pub const APP_TITLE: &str = concat!("Tagallery v", env!("CARGO_PKG_VERSION"));
 
 /// Seconds the full-view info bar stays visible after the mouse moves.
 const OVERLAY_SECONDS: f32 = 2.0;
