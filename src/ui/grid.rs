@@ -2,7 +2,8 @@
 //! libraries; thumbnails are requested lazily as rows scroll into view.
 
 use eframe::egui::{
-    self, Align2, Color32, FontId, Rect, Sense, Spinner, Stroke, StrokeKind, pos2, vec2,
+    self, Align2, Color32, FontId, Key, Modifiers, Rect, Sense, Spinner, Stroke, StrokeKind, pos2,
+    vec2,
 };
 use tagallery::db::Image;
 
@@ -18,7 +19,12 @@ pub struct View {
     pub highlight: Option<usize>,
     /// Scroll so `highlight` is centred.
     pub reveal: bool,
+    /// Handle the scrolling keys (Page Up/Down, Home/End, Up/Down arrows).
+    pub keys: bool,
 }
+
+/// Fraction of a row the Up/Down arrow keys scroll by.
+const ARROW_STEP: f32 = 0.25;
 
 /// Draws the grid. Returns the index of a clicked image, if any.
 /// `scroll_key` identifies the current view (e.g. the active filter) so each
@@ -44,7 +50,12 @@ pub fn show(
         let row_top = (index / columns) as f32 * (cell + GAP);
         area = area.vertical_scroll_offset((row_top - (ui.available_height() - cell) / 2.0).max(0.0));
     }
+    let viewport = ui.available_height();
+    let delta = if view.keys { scroll_keys(ui, cell + GAP, viewport, rows) } else { 0.0 };
     area.show_rows(ui, cell, rows, |ui, visible| {
+        if delta != 0.0 {
+            ui.scroll_with_delta(vec2(0.0, delta));
+        }
         for row in visible {
             ui.horizontal(|ui| {
                 let start = row * columns;
@@ -59,6 +70,36 @@ pub fn show(
         }
     });
     clicked
+}
+
+/// Scroll amount for the pressed scrolling key, in `scroll_with_delta` terms
+/// (negative moves the content up, i.e. scrolls down).
+fn scroll_keys(ui: &egui::Ui, row: f32, viewport: f32, rows: usize) -> f32 {
+    // Leave the keys alone while a text box (e.g. the sidebar search) has focus.
+    if ui.memory(|m| m.focused().is_some()) {
+        return 0.0;
+    }
+    // A page is every fully visible row, so nothing is skipped.
+    let page = ((viewport + GAP) / row).floor().max(1.0) * row;
+    let everything = rows as f32 * row;
+    ui.input_mut(|i| {
+        let mut pressed = |key| i.consume_key(Modifiers::NONE, key);
+        if pressed(Key::PageDown) {
+            -page
+        } else if pressed(Key::PageUp) {
+            page
+        } else if pressed(Key::ArrowDown) {
+            -row * ARROW_STEP
+        } else if pressed(Key::ArrowUp) {
+            row * ARROW_STEP
+        } else if pressed(Key::End) {
+            -everything
+        } else if pressed(Key::Home) {
+            everything
+        } else {
+            0.0
+        }
+    })
 }
 
 fn cell_ui(

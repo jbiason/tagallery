@@ -452,7 +452,11 @@ impl App {
                 return;
             }
             let filter: Vec<_> = self.gallery.filter().iter().map(|t| t.id).collect();
-            let view = grid::View { highlight: self.last_viewed, reveal: std::mem::take(&mut self.reveal) };
+            let view = grid::View {
+                highlight: self.last_viewed,
+                reveal: std::mem::take(&mut self.reveal),
+                keys: !self.dialog_open(),
+            };
             if let Some(index) = grid::show(ui, &filter, self.gallery.images(), &view, &mut self.thumbs) {
                 self.gallery.open(index);
             }
