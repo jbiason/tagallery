@@ -544,6 +544,8 @@ impl App {
     /// pictures. Lifted above the info bar while that is visible.
     fn tag_strip(&mut self, ui: &mut egui::Ui, index: usize, area: egui::Rect, bar_visible: bool) {
         const MARGIN: f32 = 12.0;
+        /// Gap between the tags and the bottom edge (or the info bar).
+        const BOTTOM_MARGIN: f32 = 6.0;
         let id = self.gallery.images()[index].id;
         let tags = self.tags_of(id);
         if tags.is_empty() {
@@ -552,13 +554,13 @@ impl App {
         let text = tags.join("   ");
 
         let view = ui.max_rect();
-        let mut bottom = area.bottom().min(view.bottom()) - MARGIN;
+        let mut bottom = area.bottom().min(view.bottom()) - BOTTOM_MARGIN;
         if bar_visible {
-            bottom = bottom.min(view.bottom() - OVERLAY_BAR_HEIGHT - MARGIN);
+            bottom = bottom.min(view.bottom() - OVERLAY_BAR_HEIGHT - BOTTOM_MARGIN);
         }
         let painter = ui.painter();
         let wrap = (area.width() - 2.0 * MARGIN).max(100.0);
-        let galley = painter.layout(text, egui::FontId::proportional(18.0), egui::Color32::WHITE, wrap);
+        let galley = painter.layout(text, egui::FontId::proportional(15.0), egui::Color32::WHITE, wrap);
         let pos = egui::pos2(area.left().max(view.left()) + MARGIN, bottom - galley.size().y);
         for (offset, alpha) in [(2.0, 90), (1.0, 220)] {
             painter.galley_with_override_text_color(
