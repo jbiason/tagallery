@@ -1,0 +1,138 @@
+# Tagallery
+
+*An image gallery that sorts your pictures by tags instead of folders.*
+
+---
+
+> **A confession, before anything else.**
+>
+> This project was vibecoded. I described what I wanted, and an AI wrote the
+> code. I read some of it. I ran all of it. I understood a respectable portion.
+
+---
+
+## What it does
+
+Tagallery shows every image in its library as a grid of thumbnails. You give
+each image tags when you add it, then find images by filtering on those tags
+rather than by digging through folders.
+
+- **Tag on import.** Adding images asks for each one's tags, with
+  autocompletion from tags you already use. New tags are created as you type.
+- **Filter by tags.** The sidebar narrows the grid to images that have every
+  tag in the filter, and suggests related tags found on the matching images.
+- **Full view.** Click a thumbnail to open it filling the window, then move
+  through the filtered images with the arrow keys.
+- **Tag maintenance.** Rename a tag, or move every image from one tag to
+  another.
+- **Formats:** JPEG, PNG, WebP, GIF (animated too), BMP and TIFF.
+- **Your files stay put.** Images are never copied or moved. The library is a
+  single SQLite file that stores their paths.
+- **Sidecar files.** Next to each added image, Tagallery writes a thumbnail
+  (`.tmb_<filename>`) and its tags (`.<filename>.tag`, one tag per line).
+  Tags can travel with the images, and you can write the tag files yourself
+  before importing (see [Tagging before importing](#tagging-before-importing)).
+- **System fonts.** The interface uses your desktop's default fonts (via
+  fontconfig on Linux).
+
+## Building
+
+You'll need a recent stable Rust toolchain (the code uses the 2024 edition)
+and a C compiler and linker, since SQLite is compiled into the binary.
+
+```sh
+cargo build --release
+```
+
+The binary ends up in `target/release/tagallery`. No database server or
+anything else to install.
+
+## Usage
+
+```sh
+# Open the library (tagallery.db in the current directory)
+tagallery
+
+# Use another library; a directory means <dir>/tagallery.db
+tagallery --db-path ~/Pictures
+TAGALLERY_DB=~/Pictures tagallery
+
+# Find images not in the library yet and ask for their tags
+tagallery scan ~/Pictures/holiday
+tagallery scan -r ~/Pictures            # include subdirectories
+
+# Without a window: add only images whose .tag file lists tags,
+# and print the ones that were skipped
+tagallery scan -r --no-gui ~/Pictures
+```
+
+Images can also be added from inside the app with **Add images…** in the
+sidebar.
+
+### Tagging before importing
+
+You don't have to type every tag in the app. Before importing, write a tag
+file next to each image: a hidden file named after the full image name,
+extension included, with one tag per line.
+
+```
+~/Pictures/holiday/beach.jpg
+~/Pictures/holiday/.beach.jpg.tag
+```
+
+```
+beach
+holiday
+2026
+```
+
+Blank lines and spaces around tags are ignored, and repeated tags are
+dropped (case doesn't matter). When the image is imported, these tags come
+pre-filled in the tag dialog, ready to accept or change. With
+`scan --no-gui`, images that have tags this way are added without asking,
+and the rest are listed so you can deal with them later. Since the tag
+files are plain text, a script can generate them from wherever your tags
+already live.
+
+Tagallery keeps the files up to date when you edit tags in the app, so
+they also work as a backup. Delete the database, scan again, and every
+image comes back with its tags.
+
+### Keys
+
+**Grid**
+
+| Key      | Action                 |
+|----------|------------------------|
+| Ctrl+F   | Focus the tag search   |
+| Enter    | Add the first matching tag to the filter |
+| Esc      | Clear the search       |
+
+**Full view**
+
+| Key        | Action                     |
+|------------|----------------------------|
+| ← / →      | Previous / next image      |
+| Home / End | First / last image         |
+| E          | Edit this image's tags     |
+| F11        | Toggle fullscreen          |
+| Esc        | Back to the grid           |
+
+**Tag dialog**
+
+| Key          | Action                                   |
+|--------------|------------------------------------------|
+| Enter        | Add the typed or highlighted tag         |
+| Tab          | Complete the highlighted suggestion      |
+| ↑ / ↓        | Move through the suggestions             |
+| Backspace    | Remove the last tag (when the input is empty) |
+| Ctrl+Enter   | Save                                     |
+
+## How it's put together
+
+The core (`src/lib.rs` and its modules: database, library, gallery state,
+tag files, thumbnails) knows nothing about any GUI toolkit. The egui front
+end lives in `src/ui/`. The idea is that a different interface could be put
+on top one day.
+
+The idea is mine, anyway. I'm told the code agrees.
