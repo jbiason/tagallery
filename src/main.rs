@@ -6,16 +6,18 @@ use std::path::PathBuf;
 use anyhow::{Context, anyhow};
 use clap::{Parser, Subcommand};
 use tagallery::library::{Library, ScanCandidate};
-
-const DEFAULT_DB_NAME: &str = "tagallery.db";
+use tagallery::vaults::{self, Vaults};
 
 /// Tag-based image gallery.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
     /// Library database file. A directory means `<dir>/tagallery.db`.
-    #[arg(long, env = "TAGALLERY_DB", default_value = DEFAULT_DB_NAME, global = true)]
-    db_path: PathBuf,
+    /// Without it, the library is one of the vaults listed in
+    /// `~/.config/tagallery/tagallery.toml` (asked for when there are
+    /// several, or on the first run).
+    #[arg(long, env = "TAGALLERY_DB", global = true)]
+    db_path: Option<PathBuf>,
 
     #[command(subcommand)]
     command: Option<Command>,
@@ -40,22 +42,41 @@ enum Command {
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
-    let db_path = if cli.db_path.is_dir() { cli.db_path.join(DEFAULT_DB_NAME) } else { cli.db_path };
-    let db_path = std::path::absolute(&db_path)?;
-    let mut library =
-        Library::open(&db_path).with_context(|| format!("opening {}", db_path.display()))?;
+    let config = vaults::default_file()?;
+    let known = Vaults::load(&config)?;
+    let first_run = known.is_none();
+    let vaults = known.unwrap_or_else(|| Vaults::new(&config));
 
-    let mut to_add = Vec::new();
+    // An explicit --db-path wins; otherwise a lone vault opens directly.
+    let db_path = match &cli.db_path {
+        Some(path) => Some(path.clone()),
+        None if vaults.list().len() == 1 => Some(vaults.list()[0].clone()),
+        None => None,
+    };
+    let db_path = db_path.map(|p| std::path::absolute(vaults::db_file(&p))).transpose()?;
+
+    let mut scan = None;
     if let Some(Command::Scan { directory, recursive, no_gui }) = cli.command {
-        let candidates = library
-            .scan(&directory, recursive)
-            .with_context(|| format!("scanning {}", directory.display()))?;
+        let directory = std::path::absolute(&directory)?;
         if no_gui {
+            let Some(db_path) = db_path else {
+                let why = if first_run { "no vault has been set up yet" } else { "there are several vaults" };
+                return Err(anyhow!("{why}; choose the library with --db-path"));
+            };
+            let mut library = open_library(&db_path)?;
+            let candidates = library
+                .scan(&directory, recursive)
+                .with_context(|| format!("scanning {}", directory.display()))?;
             add_pretagged(&mut library, candidates);
             return Ok(());
         }
-        to_add = candidates;
+        scan = Some((directory, recursive));
     }
+
+    let opened = match db_path {
+        Some(path) => Some((open_library(&path)?, path)),
+        None => None,
+    };
 
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
@@ -71,9 +92,13 @@ fn main() -> anyhow::Result<()> {
     eframe::run_native(
         "tagallery",
         options,
-        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, db_path, library, to_add)?))),
+        Box::new(move |cc| Ok(Box::new(ui::Root::new(cc, vaults, opened, scan)?))),
     )
     .map_err(|e| anyhow!("{e}"))
+}
+
+fn open_library(db_path: &std::path::Path) -> anyhow::Result<Library> {
+    Library::open(db_path).with_context(|| format!("opening {}", db_path.display()))
 }
 
 /// Headless import: tags must come from `.tag` files since nobody can be

@@ -98,10 +98,10 @@ from an installed desktop entry.
 ## Usage
 
 ```sh
-# Open the library (tagallery.db in the current directory)
+# Open your vault (see "Vaults" below)
 tagallery
 
-# Use another library; a directory means <dir>/tagallery.db
+# Use a specific library instead; a directory means <dir>/tagallery.db
 tagallery --db-path ~/Pictures
 TAGALLERY_DB=~/Pictures tagallery
 
@@ -118,6 +118,26 @@ tagallery --db-path ~/Pictures scan -r --no-gui ~/Pictures
 Images can also be added from inside the app: **Add images…** in the
 sidebar picks files, and **Add folder…** works like `scan`, asking whether
 to include subfolders.
+
+### Vaults
+
+A vault is a library you have registered: a folder holding the images and
+their database, `tagallery.db`. The list lives in
+`~/.config/tagallery/tagallery.toml` (on Windows, in `%APPDATA%\tagallery`).
+
+- On the first run, Tagallery asks you to choose the folder for your first
+  vault.
+- With a single vault, it opens straight away.
+- With several, it starts with the vault list, where you can open a vault
+  or delete it from the list. Deleting only removes the entry; the folder,
+  its images and its database are left alone. The last vault can't be
+  deleted.
+- **Add vault…**, at the top of the sidebar, registers another folder and
+  switches to it.
+
+`--db-path` (or `TAGALLERY_DB`) skips all of this and opens that library.
+`scan --no-gui` needs to know which library to use, so with several vaults
+(or none yet) it asks for `--db-path`.
 
 ### The library folder
 

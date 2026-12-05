@@ -8,6 +8,7 @@ mod sidebar;
 mod tag_dialog;
 mod tag_tools;
 mod thumbnails;
+mod vaults;
 mod viewer;
 
 use std::collections::VecDeque;
@@ -26,6 +27,8 @@ use tag_dialog::{Outcome, TagDialog};
 use tag_tools::{ToolDialog, ToolKind};
 use thumbnails::ThumbnailCache;
 use viewer::Viewer;
+
+pub use vaults::Root;
 
 /// Images waiting to be added, each asked for tags in turn.
 struct AddQueue {
@@ -122,17 +125,12 @@ pub struct App {
     status: Option<String>,
     /// Window title last sent to the OS.
     title: String,
+    /// "Add vault…" was clicked; [`Root`] picks the folder and switches.
+    add_vault: bool,
 }
 
 impl App {
-    pub fn new(
-        cc: &eframe::CreationContext<'_>,
-        db_path: PathBuf,
-        library: Library,
-        to_add: Vec<ScanCandidate>,
-    ) -> anyhow::Result<Self> {
-        let ctx = &cc.egui_ctx;
-        fonts::install_system_fonts(ctx);
+    fn new(ctx: &egui::Context, db_path: PathBuf, library: Library) -> anyhow::Result<Self> {
         Ok(Self {
             ctx: ctx.clone(),
             db_path,
@@ -141,7 +139,7 @@ impl App {
             thumbs: ThumbnailCache::new(ctx),
             viewer: Viewer::new(ctx),
             sidebar: Sidebar::default(),
-            adding: AddQueue::new(to_add.into()),
+            adding: None,
             editing: None,
             tool: None,
             picker: None,
@@ -153,6 +151,7 @@ impl App {
             reveal: false,
             status: None,
             title: APP_TITLE.to_owned(),
+            add_vault: false,
         })
     }
 
@@ -193,6 +192,10 @@ impl App {
             }
             sidebar::Action::AddFolder => {
                 self.open_picker(true);
+                return;
+            }
+            sidebar::Action::AddVault => {
+                self.add_vault = true;
                 return;
             }
             sidebar::Action::MoveImages => {

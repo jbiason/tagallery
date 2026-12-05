@@ -18,6 +18,7 @@ pub enum Action {
     MoveImages,
     AddImages,
     AddFolder,
+    AddVault,
 }
 
 #[derive(Default)]
@@ -32,6 +33,15 @@ impl Sidebar {
     pub fn show(&mut self, ui: &mut egui::Ui, gallery: &Gallery, shortcuts: bool) -> Option<Action> {
         let mut action = None;
 
+        // Kept small: adding a library is rare next to filtering.
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let button = ui.small_button("+ Add vault…");
+                if button.on_hover_text("Register another library folder and open it").clicked() {
+                    action = Some(Action::AddVault);
+                }
+            });
+        });
         ui.horizontal(|ui| {
             ui.heading("Filter");
             if !gallery.filter().is_empty() {

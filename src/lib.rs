@@ -8,6 +8,7 @@ pub mod picture;
 pub mod tag_editor;
 pub mod tagfile;
 pub mod thumbs;
+pub mod vaults;
 
 use std::path::PathBuf;
 
