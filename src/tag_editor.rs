@@ -6,7 +6,7 @@
 //! appended so new tags are possible but never created by accident.
 
 use crate::Result;
-use crate::db::Database;
+use crate::db::{Database, normalize_tag};
 
 /// How many existing tags to suggest at most.
 pub const MAX_SUGGESTIONS: usize = 8;
@@ -93,7 +93,7 @@ impl TagEditor {
             }
         }
         if !exact && !self.contains(typed) {
-            self.suggestions.push(Suggestion::Create(typed.to_owned()));
+            self.suggestions.push(Suggestion::Create(typed_lower));
         }
         Ok(())
     }
@@ -136,13 +136,13 @@ impl TagEditor {
         }
     }
 
-    /// Adds a tag unless it's blank or already present (case-insensitive).
+    /// Adds a tag, lowercased, unless it's blank or already present.
     pub fn add(&mut self, name: &str) -> bool {
-        let name = name.trim();
-        if name.is_empty() || self.contains(name) {
+        let Ok(name) = normalize_tag(name) else { return false };
+        if self.contains(&name) {
             return false;
         }
-        self.tags.push(name.to_owned());
+        self.tags.push(name);
         self.queried = None; // suggestions must exclude it now
         true
     }
@@ -255,7 +255,7 @@ mod tests {
     #[test]
     fn add_and_remove() {
         let mut e = TagEditor::new(["a", "B", "b", " "]);
-        assert_eq!(e.tags(), ["a", "B"]);
+        assert_eq!(e.tags(), ["a", "b"]);
         e.remove_last();
         e.remove(0);
         assert!(e.tags().is_empty());

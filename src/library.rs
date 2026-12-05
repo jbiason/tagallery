@@ -196,7 +196,7 @@ mod tests {
         let img = image_file(dir.path(), "cat.jpg");
         let mut lib = library(dir.path());
         lib.add_image(&img, &["Cute", "cat", "cute"]).unwrap();
-        assert_eq!(tag_file(&img), "cat\nCute\n");
+        assert_eq!(tag_file(&img), "cat\ncute\n");
         assert!(thumbs::thumbnail_path(&img).is_file());
         assert!(lib.take_warnings().is_empty());
     }

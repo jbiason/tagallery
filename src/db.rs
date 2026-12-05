@@ -32,7 +32,7 @@ pub struct TagCount {
     pub count: u64,
 }
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE images (
@@ -73,6 +73,12 @@ impl Database {
             0 => {
                 conn.execute_batch(SCHEMA)?;
                 conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            }
+            1 => {
+                let tx = conn.unchecked_transaction()?;
+                lowercase_tags(&tx)?;
+                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+                tx.commit()?;
             }
             SCHEMA_VERSION => {}
             v => return Err(Error::UnsupportedSchema(v)),
@@ -172,7 +178,7 @@ impl Database {
     pub fn tag_by_name(&self, name: &str) -> Result<Option<Tag>> {
         Ok(self
             .conn
-            .query_row("SELECT id, name FROM tags WHERE name = ?1", [name.trim()], row_to_tag)
+            .query_row("SELECT id, name FROM tags WHERE name = ?1", [normalize_name(name)], row_to_tag)
             .optional()?)
     }
 
@@ -190,7 +196,7 @@ impl Database {
     /// Auto-completion: tags whose name starts with `prefix` (case-insensitive),
     /// most used first.
     pub fn complete_tag(&self, prefix: &str, limit: usize) -> Result<Vec<TagCount>> {
-        let pattern = format!("{}%", escape_like(prefix.trim()));
+        let pattern = format!("{}%", escape_like(&normalize_name(prefix)));
         let mut stmt = self.conn.prepare(
             "SELECT t.id, t.name, COUNT(it.image_id) AS n FROM tags t
              LEFT JOIN image_tags it ON it.tag_id = t.id
@@ -235,8 +241,8 @@ impl Database {
     /// Renames a tag. Fails with [`Error::TagExists`] if another tag already
     /// has that name — use [`Database::move_tag`] to merge instead.
     pub fn rename_tag(&mut self, tag: TagId, new_name: &str) -> Result<()> {
-        let new_name = validate_tag_name(new_name)?;
-        if let Some(existing) = self.tag_by_name(new_name)?
+        let new_name = normalize_tag(new_name)?;
+        if let Some(existing) = self.tag_by_name(&new_name)?
             && existing.id != tag
         {
             return Err(Error::TagExists(existing.name));
@@ -249,9 +255,9 @@ impl Database {
     /// Moves every image from tag `from` to the tag named `to` (created if
     /// needed), then deletes `from`. Returns the target tag.
     pub fn move_tag(&mut self, from: TagId, to: &str) -> Result<Tag> {
-        let to = validate_tag_name(to)?;
+        let to = normalize_tag(to)?;
         let tx = self.conn.transaction()?;
-        let target = ensure_tag(&tx, to)?;
+        let target = ensure_tag(&tx, &to)?;
         if target != from {
             tx.execute(
                 "INSERT OR IGNORE INTO image_tags (image_id, tag_id)
@@ -286,12 +292,52 @@ fn escape_like(s: &str) -> String {
     s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
 }
 
-fn validate_tag_name(name: &str) -> Result<&str> {
-    let name = name.trim();
+/// Tags are stored trimmed and lowercased, whatever was typed.
+pub fn normalize_tag(name: &str) -> Result<String> {
+    let name = normalize_name(name);
     if name.is_empty() {
         return Err(Error::EmptyTag);
     }
     Ok(name)
+}
+
+fn normalize_name(name: &str) -> String {
+    name.trim().to_lowercase()
+}
+
+/// Migration 1 → 2: lowercases existing tags. Tags that become equal are
+/// merged. (SQLite's `lower()` and `NOCASE` only fold ASCII, so this is done
+/// here; "Ação" and "AÇÃO" are different tags to SQLite.)
+fn lowercase_tags(conn: &Connection) -> Result<()> {
+    let tags: Vec<Tag> = conn
+        .prepare("SELECT id, name FROM tags")?
+        .query_map([], row_to_tag)?
+        .collect::<rusqlite::Result<_>>()?;
+    for tag in tags {
+        let lower = tag.name.to_lowercase();
+        if lower == tag.name {
+            continue;
+        }
+        let existing: Option<i64> = conn
+            .query_row("SELECT id FROM tags WHERE name = ?1 AND id != ?2", params![lower, tag.id.0], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        match existing {
+            Some(target) => {
+                conn.execute(
+                    "INSERT OR IGNORE INTO image_tags (image_id, tag_id)
+                     SELECT image_id, ?2 FROM image_tags WHERE tag_id = ?1",
+                    params![tag.id.0, target],
+                )?;
+                conn.execute("DELETE FROM tags WHERE id = ?1", [tag.id.0])?;
+            }
+            None => {
+                conn.execute("UPDATE tags SET name = ?2 WHERE id = ?1", params![tag.id.0, lower])?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn path_to_str(path: &Path) -> Result<&str> {
@@ -306,8 +352,8 @@ fn ensure_tag(conn: &Connection, name: &str) -> Result<TagId> {
 fn replace_tags(conn: &Connection, image: ImageId, tags: &[&str]) -> Result<()> {
     conn.execute("DELETE FROM image_tags WHERE image_id = ?1", [image.0])?;
     for name in tags {
-        let Ok(name) = validate_tag_name(name) else { continue };
-        let tag = ensure_tag(conn, name)?;
+        let Ok(name) = normalize_tag(name) else { continue };
+        let tag = ensure_tag(conn, &name)?;
         conn.execute(
             "INSERT OR IGNORE INTO image_tags (image_id, tag_id) VALUES (?1, ?2)",
             [image.0, tag.0],
@@ -361,6 +407,10 @@ mod tests {
         tags.iter().map(|t| (t.tag.name.as_str(), t.count)).collect()
     }
 
+    fn tag_names(tags: &[Tag]) -> Vec<&str> {
+        tags.iter().map(|t| t.name.as_str()).collect()
+    }
+
     #[test]
     fn empty_filter_returns_all() {
         let db = db();
@@ -404,6 +454,37 @@ mod tests {
         let tags = db.tags_of(id).unwrap();
         assert_eq!(tags.len(), 1);
         assert_eq!(tags[0].id, tag(&db, "cat"));
+        assert_eq!(tags[0].name, "cat");
+    }
+
+    #[test]
+    fn tags_are_stored_lowercase() {
+        let mut db = db();
+        let id = db.add_image(Path::new("/p/x.jpg"), &["Ação", "ÉCOLE"]).unwrap();
+        assert_eq!(tag_names(&db.tags_of(id).unwrap()), ["ação", "école"]);
+        assert_eq!(db.move_tag(tag(&db, "ação"), "Ünïcode").unwrap().name, "ünïcode");
+        assert_eq!(db.complete_tag("ÜN", 5).unwrap()[0].tag.name, "ünïcode");
+    }
+
+    #[test]
+    fn migration_lowercases_and_merges_tags() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("old.db");
+        {
+            let conn = Connection::open(&file).unwrap();
+            conn.execute_batch(SCHEMA).unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+            conn.execute_batch(
+                "INSERT INTO images (id, path) VALUES (1, '/a.jpg'), (2, '/b.jpg');
+                 INSERT INTO tags (id, name) VALUES (1, 'Cat'), (2, 'ação'), (3, 'AÇÃO');
+                 INSERT INTO image_tags VALUES (1, 1), (1, 2), (2, 3);",
+            )
+            .unwrap();
+        }
+        let db = Database::open(&file).unwrap();
+        assert_eq!(tag_names(&db.tags_of(ImageId(1)).unwrap()), ["ação", "cat"]);
+        assert_eq!(tag_names(&db.tags_of(ImageId(2)).unwrap()), ["ação"]);
+        assert_eq!(db.all_tags().unwrap().len(), 2);
     }
 
     #[test]
@@ -423,8 +504,8 @@ mod tests {
         assert_eq!(tag(&db, "adorable"), t);
         assert!(matches!(db.rename_tag(t, "dog"), Err(Error::TagExists(_))));
         assert!(matches!(db.rename_tag(t, "  "), Err(Error::EmptyTag)));
-        db.rename_tag(t, "Adorable").unwrap(); // case change of itself is fine
-        assert_eq!(db.tag_by_name("adorable").unwrap().unwrap().name, "Adorable");
+        db.rename_tag(t, " Adorable ").unwrap(); // renaming to itself is fine
+        assert_eq!(db.tag_by_name("ADORABLE").unwrap().unwrap().name, "adorable");
     }
 
     #[test]

@@ -205,7 +205,7 @@ mod tests {
         db.add_image(Path::new("/3"), &["sunset", "beach", "Unsure"]).unwrap();
         let g = Gallery::new(&db).unwrap();
         let names: Vec<_> = g.related_matching(" UN ").iter().map(|t| t.tag.name.as_str()).collect();
-        assert_eq!(names, ["Unsure", "sunset", "sun"]);
+        assert_eq!(names, ["unsure", "sunset", "sun"]);
         assert_eq!(g.related_matching("").len(), 4);
     }
 
