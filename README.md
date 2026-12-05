@@ -33,8 +33,10 @@ rather than by digging through folders.
   (`.tmb_<filename>`) and its tags (`.<filename>.tag`, one tag per line).
   Tags can travel with the images, and you can write the tag files yourself
   before importing (see [Tagging before importing](#tagging-before-importing)).
-- **System fonts.** The interface uses your desktop's default fonts (via
-  fontconfig on Linux).
+- **System fonts.** The interface uses your desktop's fonts and font size:
+  GNOME's interface and monospace fonts (including its large-text setting),
+  or KDE Plasma's general and fixed-width fonts. Elsewhere it falls back to
+  the system's default fonts (via fontconfig on Linux) at egui's sizes.
 
 ## Building
 

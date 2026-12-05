@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use eframe::egui::{self, Align2, Color32, ColorImage, FontId, Rect, TextureHandle, TextureOptions, Vec2};
+use eframe::egui::{self, Align2, Color32, ColorImage, Rect, TextureHandle, TextureOptions, Vec2};
 use tagallery::picture;
 
 use super::loader::Loader;
@@ -174,7 +174,7 @@ impl Viewer {
                     rect.center(),
                     Align2::CENTER_CENTER,
                     format!("⚠ {err}"),
-                    FontId::proportional(18.0),
+                    super::fonts::scaled(ui, 18.0),
                     ui.visuals().warn_fg_color,
                 );
                 None
@@ -215,7 +215,7 @@ impl Viewer {
             }
         };
         let painter = ui.painter_at(rect);
-        let galley = painter.layout_no_wrap(text, FontId::proportional(15.0), color);
+        let galley = painter.layout_no_wrap(text, super::fonts::scaled(ui, 15.0), color);
         let pos = rect.left_top() + Vec2::splat(16.0);
         let background = Rect::from_min_size(pos, galley.size()).expand2(Vec2::new(10.0, 6.0));
         painter.rect_filled(background, 6.0, Color32::from_black_alpha(190));

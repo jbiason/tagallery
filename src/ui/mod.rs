@@ -84,8 +84,14 @@ pub const APP_TITLE: &str = "Tagallery";
 
 /// Seconds the full-view info bar stays visible after the mouse moves.
 const OVERLAY_SECONDS: f32 = 2.0;
-/// Height of the full view's bottom info bar.
+/// Height of the full view's bottom info bar, at egui's default text size
+/// (see [`overlay_bar_height`]).
 const OVERLAY_BAR_HEIGHT: f32 = 32.0;
+
+/// The info bar's height, grown with the text size.
+fn overlay_bar_height(ui: &egui::Ui) -> f32 {
+    fonts::scaled(ui, OVERLAY_BAR_HEIGHT).size.max(OVERLAY_BAR_HEIGHT)
+}
 
 pub struct App {
     ctx: egui::Context,
@@ -523,10 +529,10 @@ impl App {
         let total = self.gallery.images().len();
 
         let rect = ui.max_rect();
-        let bar = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - OVERLAY_BAR_HEIGHT), rect.max);
+        let bar = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - overlay_bar_height(ui)), rect.max);
         let painter = ui.painter();
         painter.rect_filled(bar, 0.0, egui::Color32::from_black_alpha(170));
-        let font = egui::FontId::proportional(14.0);
+        let font = fonts::scaled(ui, 14.0);
         let left = format!("{name}   {}/{total}", index + 1);
         painter.text(bar.left_center() + egui::vec2(12.0, 0.0), egui::Align2::LEFT_CENTER, left, font.clone(), egui::Color32::WHITE);
         painter.text(
@@ -556,11 +562,11 @@ impl App {
         let view = ui.max_rect();
         let mut bottom = area.bottom().min(view.bottom()) - BOTTOM_MARGIN;
         if bar_visible {
-            bottom = bottom.min(view.bottom() - OVERLAY_BAR_HEIGHT - BOTTOM_MARGIN);
+            bottom = bottom.min(view.bottom() - overlay_bar_height(ui) - BOTTOM_MARGIN);
         }
         let painter = ui.painter();
         let wrap = (area.width() - 2.0 * MARGIN).max(100.0);
-        let galley = painter.layout(text, egui::FontId::proportional(15.0), egui::Color32::WHITE, wrap);
+        let galley = painter.layout(text, fonts::scaled(ui, 15.0), egui::Color32::WHITE, wrap);
         let pos = egui::pos2(area.left().max(view.left()) + MARGIN, bottom - galley.size().y);
         for (offset, alpha) in [(2.0, 90), (1.0, 220)] {
             painter.galley_with_override_text_color(
