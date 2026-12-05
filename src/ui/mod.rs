@@ -478,6 +478,15 @@ impl App {
         if pressed(Key::End) {
             self.gallery.open(self.gallery.images().len().saturating_sub(1));
         }
+        let copy = ctx.input_mut(|i| {
+            let copy = i.events.iter().any(|e| matches!(e, egui::Event::Copy));
+            i.events.retain(|e| !matches!(e, egui::Event::Copy));
+            copy
+        });
+        if copy && let Some(image) = self.gallery.selected() {
+            let path = image.path.clone();
+            self.viewer.copy_to_clipboard(&path);
+        }
         if pressed(Key::F11) {
             let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fullscreen));
@@ -523,7 +532,7 @@ impl App {
         painter.text(
             bar.right_center() - egui::vec2(12.0, 0.0),
             egui::Align2::RIGHT_CENTER,
-            "← → navigate · E edit tags · F11 fullscreen · Esc back",
+            "← → navigate · E edit tags · Ctrl+C copy · F11 fullscreen · Esc back",
             font,
             egui::Color32::GRAY,
         );

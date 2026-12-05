@@ -4,7 +4,8 @@
 //!
 //! Keys while typing: ↑/↓ pick a suggestion, Enter adds it, Tab completes the
 //! text, Backspace on empty input removes the last tag, Ctrl+Enter saves,
-//! Esc cancels.
+//! Esc cancels. Ctrl+C copies the image to the clipboard (unless text is
+//! selected in the input, which it then copies as usual).
 
 use std::path::Path;
 
@@ -29,6 +30,28 @@ pub enum Outcome {
     Skip,
     /// Close the dialog (and stop any remaining queue).
     Cancel,
+}
+
+fn input_id() -> Id {
+    Id::unique("tag-dialog-input")
+}
+
+/// Takes a Ctrl+C meant for the image: any copy, except one made while the
+/// tag input holds a text selection (that one is left for the input).
+fn take_image_copy(ctx: &egui::Context) -> bool {
+    let id = input_id();
+    let text_selected = ctx.memory(|m| m.has_focus(id))
+        && egui::text_edit::TextEditState::load(ctx, id)
+            .and_then(|state| state.cursor.char_range())
+            .is_some_and(|range| !range.is_empty());
+    if text_selected {
+        return false;
+    }
+    ctx.input_mut(|i| {
+        let copy = i.events.iter().any(|e| matches!(e, egui::Event::Copy));
+        i.events.retain(|e| !matches!(e, egui::Event::Copy));
+        copy
+    })
 }
 
 pub struct TagDialog {
@@ -59,6 +82,7 @@ impl TagDialog {
         thumbs: &mut ThumbnailCache,
     ) -> Outcome {
         let mut outcome = Outcome::Pending;
+        let mut copy = take_image_copy(ctx);
         let neighbours: Vec<&Path> = next.into_iter().collect();
         viewer.focus(ctx, image, &neighbours);
 
@@ -75,12 +99,15 @@ impl TagDialog {
                 ui.vertical(|ui| {
                     ui.set_width(SIDE_WIDTH);
                     ui.set_height(window.y);
-                    if let Some(o) = self.side(ui, image, db) {
+                    if let Some(o) = self.side(ui, image, db, &mut copy) {
                         outcome = o;
                     }
                 });
             });
         });
+        if copy {
+            viewer.copy_to_clipboard(image);
+        }
         if modal.should_close() && matches!(outcome, Outcome::Pending) {
             outcome = Outcome::Cancel;
         }
@@ -93,7 +120,7 @@ impl TagDialog {
     }
 
     /// Title, tags, input, suggestions and buttons (pinned to the bottom).
-    fn side(&mut self, ui: &mut egui::Ui, image: &Path, db: &Database) -> Option<Outcome> {
+    fn side(&mut self, ui: &mut egui::Ui, image: &Path, db: &Database, copy: &mut bool) -> Option<Outcome> {
         let mut outcome = None;
         ui.heading(&self.title);
         let name = image.file_name().unwrap_or_default().to_string_lossy();
@@ -108,7 +135,7 @@ impl TagDialog {
         }
 
         ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-            ui.weak("Ctrl+Enter to save · Esc to cancel");
+            ui.weak("Ctrl+Enter to save · Ctrl+C to copy the image · Esc to cancel");
             ui.horizontal(|ui| {
                 let can_save = !self.editor.tags().is_empty();
                 let save = ui.add_enabled(can_save, egui::Button::new("Save"));
@@ -123,6 +150,9 @@ impl TagDialog {
                 }
                 if ui.button("Cancel").clicked() {
                     outcome = Some(Outcome::Cancel);
+                }
+                if ui.button("Copy image").on_hover_text("Copy the image to the clipboard (Ctrl+C)").clicked() {
+                    *copy = true;
                 }
             });
             ui.separator();
@@ -154,7 +184,7 @@ impl TagDialog {
     /// The text field. Navigation keys are consumed *before* the TextEdit
     /// sees them so it keeps focus and doesn't move the cursor.
     fn input(&mut self, ui: &mut egui::Ui, db: &Database) -> Option<Outcome> {
-        let id = Id::unique("tag-dialog-input");
+        let id = input_id();
         let mut outcome = None;
         if ui.memory(|m| m.has_focus(id)) {
             ui.input_mut(|i| {

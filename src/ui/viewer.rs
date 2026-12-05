@@ -2,6 +2,10 @@
 //! small images scaled up), animated GIF/WebP played back. The previous and
 //! next images are prefetched so arrow-key navigation is instant; anything
 //! else is dropped to bound memory.
+//!
+//! It can also copy an image to the clipboard: the original file is decoded
+//! again at full size in the background (the displayed textures may be
+//! downscaled, and only live on the GPU), first frame only for animations.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,9 +20,19 @@ use super::thumbnails::{Thumbnail, ThumbnailCache};
 /// Upper bound for the decoded size, even if the GPU allows more.
 const MAX_SIDE: usize = 8192;
 
+/// How long the clipboard notice stays up.
+const NOTICE_SECONDS: f64 = 2.0;
+
 /// (path, max side)
 type Job = (PathBuf, u32);
 type Decoded = Result<Vec<(ColorImage, Duration)>, String>;
+
+/// Where a copy to the clipboard stands, shown over the image.
+enum Copying {
+    Running(PathBuf),
+    /// Finished at the given time; `Err` holds the failure.
+    Done(f64, Result<(), String>),
+}
 
 struct Loaded {
     frames: Vec<(TextureHandle, Duration)>,
@@ -37,12 +51,26 @@ pub struct Viewer {
     current: Option<PathBuf>,
     /// When the current image was first shown, for animation timing.
     started: f64,
+    copier: Loader<PathBuf, Result<ColorImage, String>>,
+    copying: Option<Copying>,
 }
 
 impl Viewer {
     pub fn new(ctx: &egui::Context) -> Self {
         let loader = Loader::new(ctx, "viewer", 2, |(path, max_side): &Job| decode(path, *max_side));
-        Self { slots: HashMap::new(), loader, current: None, started: 0.0 }
+        let copier = Loader::new(ctx, "clipboard", 1, |path: &PathBuf| decode_still(path));
+        Self { slots: HashMap::new(), loader, current: None, started: 0.0, copier, copying: None }
+    }
+
+    /// Copies `path`, at full size, to the clipboard. Runs in the
+    /// background; progress and the result are shown over the image.
+    pub fn copy_to_clipboard(&mut self, path: &Path) {
+        if matches!(&self.copying, Some(Copying::Running(p)) if p == path) {
+            return;
+        }
+        self.copier.retain_queued(|_| false);
+        self.copier.request(path.to_path_buf());
+        self.copying = Some(Copying::Running(path.to_path_buf()));
     }
 
     /// Sets the image being viewed; prefetches `neighbours` and drops the rest.
@@ -79,6 +107,16 @@ impl Viewer {
 
     /// Uploads finished decodes. Call once per frame.
     pub fn begin_frame(&mut self, ctx: &egui::Context) {
+        let copied: Vec<_> = self.copier.results().collect();
+        for (path, result) in copied {
+            // Only the latest request counts.
+            if !matches!(&self.copying, Some(Copying::Running(p)) if *p == path) {
+                continue;
+            }
+            let now = ctx.input(|i| i.time);
+            self.copying = Some(Copying::Done(now, result.map(|image| ctx.copy_image(image))));
+        }
+
         let results: Vec<_> = self.loader.results().collect();
         for ((path, _), result) in results {
             // Ignore results for images no longer wanted.
@@ -122,7 +160,7 @@ impl Viewer {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::BLACK);
 
-        match self.slots.get(path) {
+        let shown = match self.slots.get(path) {
             Some(Slot::Ready(loaded)) => {
                 let elapsed = ui.input(|i| i.time) - self.started;
                 let (texture, wait) = current_frame(loaded, elapsed);
@@ -153,7 +191,35 @@ impl Viewer {
                 egui::Spinner::new().paint_at(ui, corner);
                 shown
             }
-        }
+        };
+        self.paint_notice(ui, rect);
+        shown
+    }
+
+    /// "Copying…" / "Copied" / error, in the top-left corner of `rect`.
+    fn paint_notice(&mut self, ui: &egui::Ui, rect: Rect) {
+        let now = ui.input(|i| i.time);
+        let (text, color) = match &self.copying {
+            None => return,
+            Some(Copying::Running(_)) => ("Copying to clipboard…".to_owned(), Color32::WHITE),
+            Some(Copying::Done(at, _)) if now - at > NOTICE_SECONDS => {
+                self.copying = None;
+                return;
+            }
+            Some(Copying::Done(at, result)) => {
+                ui.ctx().request_repaint_after_secs((NOTICE_SECONDS - (now - at)) as f32 + 0.05);
+                match result {
+                    Ok(()) => ("✔ Copied to clipboard".to_owned(), Color32::WHITE),
+                    Err(e) => (format!("⚠ Couldn't copy: {e}"), ui.visuals().warn_fg_color),
+                }
+            }
+        };
+        let painter = ui.painter_at(rect);
+        let galley = painter.layout_no_wrap(text, FontId::proportional(15.0), color);
+        let pos = rect.left_top() + Vec2::splat(16.0);
+        let background = Rect::from_min_size(pos, galley.size()).expand2(Vec2::new(10.0, 6.0));
+        painter.rect_filled(background, 6.0, Color32::from_black_alpha(190));
+        painter.galley(pos, galley, color);
     }
 }
 
@@ -193,4 +259,10 @@ fn decode(path: &Path, max_side: u32) -> Decoded {
             (ColorImage::from_rgba_unmultiplied(size, f.image.as_raw()), f.delay)
         })
         .collect())
+}
+
+fn decode_still(path: &Path) -> Result<ColorImage, String> {
+    let image = picture::decode_oriented(path).map_err(|e| e.to_string())?.into_rgba8();
+    let size = [image.width() as usize, image.height() as usize];
+    Ok(ColorImage::from_rgba_unmultiplied(size, image.as_raw()))
 }

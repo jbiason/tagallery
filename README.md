@@ -137,6 +137,7 @@ image comes back with its tags.
 | ← / →      | Previous / next image      |
 | Home / End | First / last image         |
 | E          | Edit this image's tags     |
+| Ctrl+C     | Copy the image to the clipboard |
 | F11        | Toggle fullscreen          |
 | Esc        | Back to the grid           |
 
@@ -149,6 +150,7 @@ image comes back with its tags.
 | ↑ / ↓        | Move through the suggestions             |
 | Backspace    | Remove the last tag (when the input is empty) |
 | Ctrl+Enter   | Save                                     |
+| Ctrl+C       | Copy the image to the clipboard (copies the text instead when some is selected in the input) |
 
 ## How it's put together
 
