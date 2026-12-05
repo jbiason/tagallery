@@ -45,8 +45,8 @@ rather than by digging through folders.
 Ready-made Linux binaries (x86_64) are on the
 [releases page](https://codeberg.org/jbiason/tagallery/releases). Each
 release has a `.tar.gz` with the binary, the desktop entry and the icons, plus
-a `.sha256` file to check the download. The binary needs glibc 2.35 or newer
-(Ubuntu 22.04, Debian 12, Fedora 36 or later; current SteamOS works too).
+a `.sha256` file to check the download. The binary needs glibc 2.31 or newer
+(Ubuntu 20.04, Debian 11, Fedora 32, RHEL 9 or later; SteamOS works too).
 
 ```sh
 sha256sum -c tagallery-v1.0.0-x86_64-linux.tar.gz.sha256
@@ -75,8 +75,9 @@ Versions follow [semantic versioning](https://semver.org). To publish a
 release, bump the version in `Cargo.toml`, commit, tag it as `vX.Y.Z`, push
 the commit and the tag, and run `CODEBERG_TOKEN=<token> ./release.sh`. The
 token needs read and write access to the repository. The script builds the
-tag in a Debian bookworm container with podman and uploads the archive to
-Codeberg.
+tag in an Ubuntu 20.04 [distrobox](https://distrobox.it) named `ubuntu20`
+(with `build-essential` and Rust from rustup under `/opt/rust`), so the
+binary works with glibc 2.31 and newer, and uploads the archive to Codeberg.
 
 ### Desktop entry and icon
 

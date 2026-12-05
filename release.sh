@@ -11,11 +11,12 @@
 # The token needs write access to repositories (Codeberg → Settings →
 # Applications → Access tokens).
 #
-# Builds in the distrobox container named by RELEASE_BOX (default: rust),
-# which needs Rust, zig and cargo-zigbuild. cargo-zigbuild links against
-# glibc 2.17, so the binary runs on practically any Linux from the last
-# decade. (A static musl build isn't possible: the GUI loads the system's
-# Wayland, X11 and OpenGL libraries at runtime, which a static binary can't.)
+# Builds in the distrobox container named by RELEASE_BOX (default: ubuntu20),
+# an Ubuntu 20.04 box with build-essential and Rust installed by rustup under
+# /opt/rust. Building against its glibc (2.31) lets the binary run on Ubuntu
+# 20.04, Debian 11, Fedora 32, RHEL 9 and anything newer. (A static musl
+# build isn't possible: the GUI loads the system's Wayland, X11 and OpenGL
+# libraries at runtime, which a static binary can't.)
 
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -31,9 +32,9 @@ REPO=$(git remote get-url origin | sed -E 's#^.*codeberg\.org[:/]##; s#\.git$##'
 cargo_version() { sed -n 's/^version = "\(.*\)"/\1/p' | head -n 1; }
 TAG=${1:-v$(cargo_version <Cargo.toml)}
 SRC=target/release-src/$TAG
-BOX=${RELEASE_BOX:-rust}
-GLIBC=2.17
-BIN=target/zigbuild/x86_64-unknown-linux-gnu/release/tagallery
+BOX=${RELEASE_BOX:-ubuntu20}
+GLIBC=2.31
+BIN=target/$BOX/release/tagallery
 NAME=tagallery-$TAG-x86_64-linux
 
 # Calls the Codeberg API and prints the response body. On an HTTP error,
@@ -85,14 +86,15 @@ echo "Building $TAG…"
 rm -rf "$SRC"
 mkdir -p "$SRC"
 git archive "$TAG" | tar -x -C "$SRC"
-distrobox enter "$BOX" -- env -C "$PWD/$SRC" CARGO_TARGET_DIR="$PWD/target/zigbuild" \
-    PATH="/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin" GLIBC="$GLIBC" \
-    sh -c 'cargo test --release --locked &&
-        cargo zigbuild --release --locked --target "x86_64-unknown-linux-gnu.$GLIBC"'
+distrobox enter "$BOX" -- env -C "$PWD/$SRC" CARGO_TARGET_DIR="$PWD/target/$BOX" \
+    RUSTUP_HOME=/opt/rust/rustup CARGO_HOME=/opt/rust/cargo \
+    PATH="/opt/rust/cargo/bin:/usr/bin:/bin" \
+    sh -c 'cargo test --release --locked && cargo build --release --locked'
 
 # Make sure no newer glibc symbol slipped in.
 newest=$(objdump -T "$BIN" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)
-[ "$newest" = "GLIBC_$GLIBC" ] || die "the binary needs $newest, expected GLIBC_$GLIBC"
+[ "$(printf '%s\n' "$newest" "GLIBC_$GLIBC" | sort -V | tail -n 1)" = "GLIBC_$GLIBC" ] \
+    || die "the binary needs $newest, newer than GLIBC_$GLIBC"
 
 rm -rf "dist/$NAME" "dist/$NAME.tar.gz" "dist/$NAME.tar.gz.sha256"
 mkdir -p "dist/$NAME"
