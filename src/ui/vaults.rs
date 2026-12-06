@@ -1,3 +1,7 @@
+// Tagallery: an image gallery that sorts pictures by tags.
+// Copyright (C) 2026 Julio Biason
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Vaults: the libraries listed in the configuration file. [`Root`] shows
 //! the vault selection screen when there is none yet (first run) or several
 //! to choose from, then hands over to [`App`]. It also switches libraries

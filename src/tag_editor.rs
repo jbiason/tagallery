@@ -1,3 +1,7 @@
+// Tagallery: an image gallery that sorts pictures by tags.
+// Copyright (C) 2026 Julio Biason
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Toolkit-agnostic state for editing an image's tag list with
 //! auto-completion. The UI renders it and forwards keys/clicks.
 //!

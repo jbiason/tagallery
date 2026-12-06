@@ -60,9 +60,10 @@ rather than by digging through folders.
 
 Ready-made Linux binaries (x86_64) are on the
 [releases page](https://codeberg.org/jbiason/tagallery/releases). Each
-release has a `.tar.gz` with the binary, the desktop entry and the icons, plus
-a `.sha256` file to check the download. The binary needs glibc 2.31 or newer
-(Ubuntu 20.04, Debian 11, Fedora 32, RHEL 9 or later; SteamOS works too).
+release has a `.tar.gz` with the binary, the desktop entry, the icons and
+the license, plus a `.sha256` file to check the download. The binary needs
+glibc 2.31 or newer (Ubuntu 20.04, Debian 11, Fedora 32, RHEL 9 or later;
+SteamOS works too).
 
 ```sh
 sha256sum -c tagallery-v1.0.0-x86_64-linux.tar.gz.sha256
@@ -285,3 +286,21 @@ end lives in `src/ui/`. The idea is that a different interface could be put
 on top one day.
 
 The idea is mine, anyway. I'm told the code agrees.
+
+## License
+
+Copyright (C) 2026 Julio Biason
+
+This program is free software: you can redistribute it and/or modify it
+under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or (at your
+option) any later version.
+
+This program is distributed in the hope that it will be useful, but
+WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public
+License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program, in the [`LICENSE`](LICENSE) file. If not, see
+<https://www.gnu.org/licenses/>.

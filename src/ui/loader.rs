@@ -1,3 +1,7 @@
+// Tagallery: an image gallery that sorts pictures by tags.
+// Copyright (C) 2026 Julio Biason
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! A small pool of background workers. Jobs are served newest-first (LIFO),
 //! so whatever the user is looking at *now* is loaded before stale requests.
 //! Workers wake the UI with `request_repaint` when a result is ready.

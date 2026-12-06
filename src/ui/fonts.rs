@@ -1,3 +1,7 @@
+// Tagallery: an image gallery that sorts pictures by tags.
+// Copyright (C) 2026 Julio Biason
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Use the desktop's fonts and font sizes instead of egui's bundled ones.
 //!
 //! On GNOME (and desktops sharing its settings) the interface and monospace

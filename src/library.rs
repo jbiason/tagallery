@@ -1,3 +1,7 @@
+// Tagallery: an image gallery that sorts pictures by tags.
+// Copyright (C) 2026 Julio Biason
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! High-level operations that keep the database and the on-disk sidecar files
 //! (`.tmb_*` thumbnails, `.*.tag` tag lists) in sync. Front ends should go
 //! through [`Library`] for anything that modifies data; read-only queries can

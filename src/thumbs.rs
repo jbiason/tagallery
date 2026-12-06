@@ -1,3 +1,7 @@
+// Tagallery: an image gallery that sorts pictures by tags.
+// Copyright (C) 2026 Julio Biason
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Thumbnails, stored as `.tmb_{filename}` next to the original image and
 //! encoded in the original's format when possible (JPEG stays JPEG, PNG keeps
 //! transparency, …). Pure functions over paths so any UI can call them from

@@ -1,3 +1,7 @@
+// Tagallery: an image gallery that sorts pictures by tags.
+// Copyright (C) 2026 Julio Biason
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Image similarity: perceptual hashes ("difference hash", 64 bits each)
 //! plus the image's dimensions, together a [`Fingerprint`]. Two pictures
 //! whose hashes differ in few bits look alike: the same image resized,

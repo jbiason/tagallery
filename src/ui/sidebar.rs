@@ -1,3 +1,7 @@
+// Tagallery: an image gallery that sorts pictures by tags.
+// Copyright (C) 2026 Julio Biason
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Right-hand filter sidebar: active filter tags, a search box, and the list
 //! of related tags (every tag when no filter is active) to narrow it down.
 //!

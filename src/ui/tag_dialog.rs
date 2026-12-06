@@ -1,3 +1,7 @@
+// Tagallery: an image gallery that sorts pictures by tags.
+// Copyright (C) 2026 Julio Biason
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Modal dialog asking for an image's tags, with auto-completion.
 //! Used when adding images and when editing an opened image. It covers most
 //! of the window: a large preview on the left, tags on the right.

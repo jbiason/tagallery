@@ -1,3 +1,7 @@
+// Tagallery: an image gallery that sorts pictures by tags.
+// Copyright (C) 2026 Julio Biason
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Full-size image loading for the viewer: still images become a single
 //! frame, animated GIF/WebP a list of frames with their delays. EXIF
 //! orientation is applied and images are scaled down to fit `max_side`

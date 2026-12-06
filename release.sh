@@ -98,7 +98,7 @@ newest=$(objdump -T "$BIN" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)
 
 rm -rf "dist/$NAME" "dist/$NAME.tar.gz" "dist/$NAME.tar.gz.sha256"
 mkdir -p "dist/$NAME"
-cp "$BIN" "$SRC/README.md" \
+cp "$BIN" "$SRC/README.md" "$SRC/LICENSE" \
     "$SRC"/assets/tagallery.{desktop,svg,png} "dist/$NAME/"
 tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
 (cd dist && sha256sum "$NAME.tar.gz" >"$NAME.tar.gz.sha256")

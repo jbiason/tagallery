@@ -1,3 +1,7 @@
+// Tagallery: an image gallery that sorts pictures by tags.
+// Copyright (C) 2026 Julio Biason
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! The list of known libraries ("vaults"), kept in a small TOML file in the
 //! user's configuration folder (`~/.config/tagallery/tagallery.toml` on
 //! Linux).

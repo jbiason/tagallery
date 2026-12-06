@@ -1,3 +1,7 @@
+// Tagallery: an image gallery that sorts pictures by tags.
+// Copyright (C) 2026 Julio Biason
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! The "Change tag" dialog: gives a tag a new name or, when that name is
 //! already a tag, moves the tag's images to it and deletes the old one.
 //!

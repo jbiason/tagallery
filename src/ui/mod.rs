@@ -1,3 +1,7 @@
+// Tagallery: an image gallery that sorts pictures by tags.
+// Copyright (C) 2026 Julio Biason
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! egui front end. All data logic lives in the `tagallery` core crate; this
 //! module only renders it and translates input into core calls.
 

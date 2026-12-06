@@ -1,3 +1,7 @@
+// Tagallery: an image gallery that sorts pictures by tags.
+// Copyright (C) 2026 Julio Biason
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Similar images: fingerprints computed in the background, the search
 //! against the library, the result list (shared by the add dialog and the
 //! full view's dialog) and the full view's "Similar images" dialog.

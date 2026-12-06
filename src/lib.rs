@@ -1,3 +1,7 @@
+// Tagallery: an image gallery that sorts pictures by tags.
+// Copyright (C) 2026 Julio Biason
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Tagallery core: storage, tagging, filtering and navigation state.
 //! Deliberately free of any GUI toolkit so front ends can be swapped.
 

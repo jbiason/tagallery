@@ -1,3 +1,7 @@
+// Tagallery: an image gallery that sorts pictures by tags.
+// Copyright (C) 2026 Julio Biason
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! Full view: the opened image fitted to the window (aspect ratio kept,
 //! small images scaled up), animated GIF/WebP played back. The previous and
 //! next images are prefetched so arrow-key navigation is instant; anything
