@@ -34,7 +34,8 @@ rather than by digging through folders.
   isn't available, Tagallery asks before deleting them for good.
 - **Filter by tags.** The sidebar narrows the grid to images that have every
   tag in the filter, and suggests related tags found on the matching images.
-- **Full view.** Click a thumbnail to open it filling the window, then move
+- **Full view.** Click a thumbnail (or pick it with the arrow keys and
+  press Enter) to open it filling the window, then move
   through the filtered images with the arrow keys. The image's tags are
   shown in the window's bottom-left corner.
 - **Tag maintenance.** Rename a tag, or move every image from one tag to
@@ -205,15 +206,24 @@ image comes back with its tags.
 | Key      | Action                 |
 |----------|------------------------|
 | Ctrl+F   | Focus the tag search   |
-| Enter    | Add the first matching tag to the filter |
-| Esc      | Clear the search       |
+| Tab      | Switch between the grid and the sidebar (the search box) |
 | A        | Add images (outside the search box) |
 | D        | Add a folder (outside the search box) |
 | R        | Rename a tag (outside the search box) |
 | M        | Move images between tags (outside the search box) |
 | Page Up / Page Down | Scroll by a screenful of rows |
-| ↑ / ↓    | Scroll a little (outside the search box) |
+| ← → ↑ ↓  | Move the highlight between images (outside the search box) |
+| Enter / Space | Open the highlighted image in full view (outside the search box) |
 | Home / End | Jump to the top / bottom (outside the search box) |
+
+**Sidebar**
+
+| Key      | Action                                   |
+|----------|------------------------------------------|
+| ↑ / ↓    | Move through the filter's tags, the search box and the tag list |
+| Enter    | In the search box, add the first matching tag to the filter; on a filter tag, remove it; on a listed tag, add it |
+| Esc      | Clear the search; on a tag, go back to the grid |
+| Tab      | Back to the grid                         |
 
 **Full view**
 

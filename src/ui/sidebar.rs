@@ -2,8 +2,10 @@
 //! of related tags (every tag when no filter is active) to narrow it down.
 //!
 //! Keys: Ctrl+F focuses the search box; Enter adds the first match; Esc
-//! clears the search. A, D, R and M trigger the buttons at the bottom while
-//! no text field has focus.
+//! clears the search. Tab moves between the grid and the sidebar; there, Up
+//! and Down go through the filter tags, the search box and the tag list, and
+//! Enter removes a filter tag or adds a listed one. A, D, R and M trigger the
+//! buttons at the bottom while no text field has focus.
 
 use eframe::egui::{self, Id, Key, Modifiers, RichText};
 use tagallery::db::{Tag, TagId};
@@ -21,17 +23,138 @@ pub enum Action {
     AddVault,
 }
 
+/// An item in the sidebar's lists that has the keyboard. The search box
+/// isn't one: it uses egui's own focus.
+#[derive(Clone, Copy, PartialEq)]
+enum Spot {
+    /// A tag in the filter.
+    Chip(usize),
+    /// A tag in the list below the search box.
+    Tag(usize),
+}
+
 #[derive(Default)]
 pub struct Sidebar {
     query: String,
+    spot: Option<Spot>,
+    /// Tab presses taken out of the input (see `take_keys`).
+    tabs: usize,
+    /// Up/Down presses taken the same way: -1 per Up, +1 per Down.
+    steps: i32,
+}
+
+fn search_id() -> Id {
+    Id::unique("sidebar-search")
 }
 
 impl Sidebar {
+    /// Whether an item in the lists has the keyboard, so the grid must leave
+    /// the arrows and Enter alone.
+    pub fn in_lists(&self) -> bool {
+        self.spot.is_some()
+    }
+
+    /// Takes Tab, and Up/Down while the sidebar has the keyboard, out of the
+    /// input before egui uses them to move its own focus around. Only for
+    /// while the grid is shown with no dialog open.
+    pub fn take_keys(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        let ours = self.spot.is_some() || ctx.memory(|m| m.has_focus(search_id()));
+        raw.events.retain(|event| {
+            let egui::Event::Key { key, pressed, modifiers, .. } = event else { return true };
+            let plain = modifiers.is_none() || (*key == Key::Tab && modifiers.shift_only());
+            let step = match key {
+                Key::Tab if plain => {
+                    self.tabs += usize::from(*pressed);
+                    return false;
+                }
+                Key::ArrowUp => -1,
+                Key::ArrowDown => 1,
+                _ => return true,
+            };
+            if !(plain && ours) {
+                return true;
+            }
+            if *pressed {
+                self.steps += step;
+            }
+            false
+        });
+    }
+
+    /// Applies the keys `take_keys` collected, and keeps the highlighted
+    /// item within lists that may have changed. Returns whether it moved.
+    fn navigate(&mut self, ui: &egui::Ui, chips: usize, tags: usize) -> bool {
+        let search_id = search_id();
+        // A click anywhere hands control back to the mouse.
+        if ui.input(|i| i.pointer.any_click()) {
+            self.spot = None;
+        }
+        self.spot = match self.spot {
+            Some(Spot::Chip(i)) if chips > 0 => Some(Spot::Chip(i.min(chips - 1))),
+            Some(Spot::Tag(i)) if tags > 0 => Some(Spot::Tag(i.min(tags - 1))),
+            Some(_) => {
+                ui.memory_mut(|m| m.request_focus(search_id));
+                None
+            }
+            None => None,
+        };
+        let searching = ui.memory(|m| m.has_focus(search_id));
+
+        if std::mem::take(&mut self.tabs) % 2 == 1 {
+            if self.spot.is_some() || searching {
+                self.spot = None;
+                ui.memory_mut(|m| m.surrender_focus(search_id));
+            } else {
+                ui.memory_mut(|m| m.request_focus(search_id));
+            }
+            return false;
+        }
+
+        let steps = std::mem::take(&mut self.steps);
+        if steps == 0 || !(self.spot.is_some() || searching) {
+            return false;
+        }
+        // One line: filter tags, the search box, then the listed tags.
+        let position = match self.spot {
+            Some(Spot::Chip(i)) => i,
+            Some(Spot::Tag(i)) => chips + 1 + i,
+            None => chips,
+        };
+        let last = (chips + tags) as i64;
+        let target = (position as i64 + i64::from(steps)).clamp(0, last) as usize;
+        self.spot = if target < chips {
+            Some(Spot::Chip(target))
+        } else if target == chips {
+            None
+        } else {
+            Some(Spot::Tag(target - chips - 1))
+        };
+        ui.memory_mut(|m| match self.spot {
+            Some(_) => m.surrender_focus(search_id),
+            None => m.request_focus(search_id),
+        });
+        true
+    }
+
     /// Draws the sidebar contents; the caller applies the returned action.
     /// `shortcuts` is false while something else (e.g. a dialog) owns the
     /// keyboard.
     pub fn show(&mut self, ui: &mut egui::Ui, gallery: &Gallery, shortcuts: bool) -> Option<Action> {
         let mut action = None;
+        let matches = gallery.related_matching(&self.query);
+        let moved = shortcuts && self.navigate(ui, gallery.filter().len(), matches.len());
+        if shortcuts
+            && let Some(spot) = self.spot
+        {
+            if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                self.spot = None;
+            } else if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+                action = Some(match spot {
+                    Spot::Chip(i) => Action::Remove(gallery.filter()[i].id),
+                    Spot::Tag(i) => Action::Add(matches[i].tag.clone()),
+                });
+            }
+        }
 
         // Kept small: adding a library is rare next to filtering.
         ui.horizontal(|ui| {
@@ -56,8 +179,11 @@ impl Sidebar {
             if gallery.filter().is_empty() {
                 ui.weak("Showing all images.");
             }
-            for tag in gallery.filter() {
-                let chip = egui::Button::new(format!("{}  ✕", tag.name)).selected(true);
+            for (index, tag) in gallery.filter().iter().enumerate() {
+                let mut chip = egui::Button::new(format!("{}  ✕", tag.name)).selected(true);
+                if self.spot == Some(Spot::Chip(index)) {
+                    chip = chip.stroke(egui::Stroke::new(2.0, ui.visuals().strong_text_color()));
+                }
                 if ui.add(chip).on_hover_text("Remove from filter").clicked() {
                     action = Some(Action::Remove(tag.id));
                 }
@@ -65,14 +191,13 @@ impl Sidebar {
         });
         ui.add_space(6.0);
 
-        let search_id = Id::unique("sidebar-search");
+        let search_id = search_id();
         if shortcuts && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
             ui.memory_mut(|m| m.request_focus(search_id));
         }
         if shortcuts && !ui.ctx().text_edit_focused() {
             action = action.or_else(|| button_shortcut(ui));
         }
-        let matches = gallery.related_matching(&self.query);
         let search = ui.add(
             egui::TextEdit::singleline(&mut self.query)
                 .id(search_id)
@@ -126,12 +251,16 @@ impl Sidebar {
             if matches.is_empty() {
                 ui.weak(if self.query.trim().is_empty() { "No more tags." } else { "No matching tags." });
             }
-            for tc in &matches {
+            for (index, tc) in matches.iter().enumerate() {
+                let highlighted = self.spot == Some(Spot::Tag(index));
                 let row = ui.horizontal(|ui| {
                     if ui.small_button("✏").on_hover_text("Rename").clicked() {
                         action = Some(Action::Rename(Some(tc.tag.id)));
                     }
-                    let label = ui.add(egui::Button::selectable(false, &tc.tag.name).truncate());
+                    let label = ui.add(egui::Button::selectable(highlighted, &tc.tag.name).truncate());
+                    if highlighted && moved {
+                        label.scroll_to_me(None);
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.weak(tc.count.to_string());
                     });

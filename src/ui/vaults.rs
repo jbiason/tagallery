@@ -188,6 +188,12 @@ impl Root {
 }
 
 impl eframe::App for Root {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if let Some(app) = &mut self.app {
+            eframe::App::raw_input_hook(app, ctx, raw_input);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.poll_picker();
         match &mut self.app {

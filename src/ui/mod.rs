@@ -196,7 +196,8 @@ pub struct App {
     last_dir: Option<PathBuf>,
     /// Tag names of the image open in full view (cached per image).
     open_tags: Option<(ImageId, Vec<String>)>,
-    /// Grid index of the last image viewed in full, to highlight it.
+    /// Grid index of the highlighted image: the last one viewed in full, or
+    /// the one picked with the arrow keys.
     last_viewed: Option<usize>,
     /// Scroll the grid to `last_viewed` on the next frame.
     reveal: bool,
@@ -591,9 +592,11 @@ impl App {
             let view = grid::View {
                 highlight: self.last_viewed,
                 reveal: std::mem::take(&mut self.reveal),
-                keys: !self.dialog_open(),
+                keys: !self.dialog_open() && !self.sidebar.in_lists(),
             };
-            if let Some(index) = grid::show(ui, &filter, self.gallery.images(), &view, &mut self.thumbs) {
+            let shown = grid::show(ui, &filter, self.gallery.images(), &view, &mut self.thumbs);
+            self.last_viewed = shown.highlight;
+            if let Some(index) = shown.open {
                 self.gallery.open(index);
             }
         });
@@ -1013,6 +1016,12 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if self.gallery.selected().is_none() && !self.dialog_open() {
+            self.sidebar.take_keys(ctx, raw_input);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.thumbs.begin_frame(&ctx);
