@@ -38,8 +38,10 @@ rather than by digging through folders.
   press Enter) to open it filling the window, then move
   through the filtered images with the arrow keys. The image's tags are
   shown in the window's bottom-left corner.
-- **Tag maintenance.** Rename a tag, or move every image from one tag to
-  another.
+- **Tag maintenance.** Change a tag (✏ next to it in the sidebar, or
+  **Change tag…**): a new name renames it, and the name of another tag moves
+  its images to that tag and deletes it. Either way, the images' tag files
+  are updated.
 - **Formats:** JPEG, PNG, WebP, GIF (animated too), BMP and TIFF.
 - **Your files stay put.** Images are never copied or moved. The library is a
   single SQLite file that stores their paths, relative to the folder it sits
@@ -209,8 +211,7 @@ image comes back with its tags.
 | Tab      | Switch between the grid and the sidebar (the search box) |
 | A        | Add images (outside the search box) |
 | D        | Add a folder (outside the search box) |
-| R        | Rename a tag (outside the search box) |
-| M        | Move images between tags (outside the search box) |
+| R        | Change a tag (outside the search box) |
 | Page Up / Page Down | Scroll by a screenful of rows |
 | ← → ↑ ↓  | Move the highlight between images (outside the search box) |
 | Enter / Space | Open the highlighted image in full view (outside the search box) |
@@ -266,14 +267,14 @@ image comes back with its tags.
 | S   | Include its subfolders       |
 | Esc | Cancel                       |
 
-**Rename tag / Move images**
+**Change tag**
 
 | Key          | Action                                   |
 |--------------|------------------------------------------|
 | (type)       | Search the tag dropdown                  |
-| ↑ / ↓        | Move through the dropdown's matches, or the "To" suggestions |
+| ↑ / ↓        | Move through the dropdown's matches, or the "Change to" suggestions |
 | Enter        | Pick the highlighted tag; otherwise confirm |
-| Tab          | Take the highlighted "To" suggestion     |
+| Tab          | Take the highlighted "Change to" suggestion |
 | Esc          | Close the dropdown, or the dialog        |
 
 ## How it's put together

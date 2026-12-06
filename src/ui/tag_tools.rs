@@ -1,18 +1,13 @@
-//! Tag maintenance dialogs: rename a tag, and move all images from one tag
-//! to another ("remove the old tag, add the new one").
+//! The "Change tag" dialog: gives a tag a new name or, when that name is
+//! already a tag, moves the tag's images to it and deletes the old one.
 //!
 //! The tag dropdown has a search box: type to narrow the list, ↑/↓ to move,
-//! Enter to pick, Esc to close. The "To" field of a move suggests existing
-//! tags the same way: ↑/↓ highlight one, Enter or Tab takes it.
+//! Enter to pick, Esc to close. The new name field suggests existing tags
+//! the same way: ↑/↓ highlight one, Enter or Tab takes it.
 
 use eframe::egui::{self, Id, Key, Modifiers, PopupCloseBehavior};
 use tagallery::db::{Database, TagCount, TagId};
 use tagallery::tag_editor::matching as filter_tags;
-
-pub enum ToolKind {
-    Rename,
-    Move,
-}
 
 pub enum Outcome {
     Pending,
@@ -22,7 +17,6 @@ pub enum Outcome {
 }
 
 pub struct ToolDialog {
-    kind: ToolKind,
     /// Snapshot of all tags when the dialog opened.
     tags: Vec<TagCount>,
     selected: Option<TagId>,
@@ -37,7 +31,7 @@ pub struct ToolDialog {
     /// Whether the dialog has been shown yet (it opens the dropdown when
     /// no tag is chosen).
     shown: bool,
-    /// Highlighted suggestion for the "To" field.
+    /// Highlighted suggestion for the "Change to" field.
     target_highlight: Option<usize>,
     /// Put the cursor back in the text field on the next frame (after a
     /// failed rename or move).
@@ -45,18 +39,14 @@ pub struct ToolDialog {
 }
 
 impl ToolDialog {
-    pub fn new(kind: ToolKind, db: &Database, selected: Option<TagId>) -> tagallery::Result<Self> {
+    pub fn new(db: &Database, selected: Option<TagId>) -> tagallery::Result<Self> {
         let tags = db.all_tags()?;
-        let text = match kind {
-            // Start from the current name: renames are usually small edits.
-            ToolKind::Rename => selected
-                .and_then(|id| tags.iter().find(|t| t.tag.id == id))
-                .map(|t| t.tag.name.clone())
-                .unwrap_or_default(),
-            ToolKind::Move => String::new(),
-        };
+        // Start from the current name: renames are usually small edits.
+        let text = selected
+            .and_then(|id| tags.iter().find(|t| t.tag.id == id))
+            .map(|t| t.tag.name.clone())
+            .unwrap_or_default();
         Ok(Self {
-            kind,
             tags,
             selected,
             text,
@@ -77,37 +67,22 @@ impl ToolDialog {
 
     pub fn show(&mut self, ctx: &egui::Context) -> Outcome {
         let mut outcome = Outcome::Pending;
-        let title = match self.kind {
-            ToolKind::Rename => "Rename tag",
-            ToolKind::Move => "Move images to another tag",
-        };
         let modal = egui::Modal::new(Id::unique("tag-tool-dialog")).show(ctx, |ui| {
             ui.set_width(380.0);
-            ui.heading(title);
+            ui.heading("Change tag");
             ui.add_space(8.0);
 
             egui::Grid::new("tag-tool-grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                ui.label(match self.kind {
-                    ToolKind::Rename => "Tag",
-                    ToolKind::Move => "From",
-                });
+                ui.label("Tag");
                 self.tag_combo(ui);
                 ui.end_row();
 
-                ui.label(match self.kind {
-                    ToolKind::Rename => "New name",
-                    ToolKind::Move => "To",
-                });
+                ui.label("Change to");
                 let field_id = ui.make_persistent_id("tag-tool-field");
-                if matches!(self.kind, ToolKind::Move) {
-                    self.target_keys(ui, field_id);
-                }
+                self.target_keys(ui, field_id);
                 let field = ui.add(
                     egui::TextEdit::singleline(&mut self.text)
-                        .hint_text(match self.kind {
-                            ToolKind::Rename => "New name",
-                            ToolKind::Move => "Existing or new tag",
-                        })
+                        .hint_text("New name or existing tag")
                         .id(field_id)
                         .desired_width(240.0),
                 );
@@ -133,24 +108,17 @@ impl ToolDialog {
                 ui.end_row();
             });
 
-            if matches!(self.kind, ToolKind::Move) {
-                self.target_suggestions(ui);
-            }
-
             ui.add_space(6.0);
             let verdict = self.validate();
             match &verdict {
                 Ok(msg) => ui.label(msg),
                 Err(msg) => ui.colored_label(ui.visuals().warn_fg_color, msg),
             };
+            self.target_suggestions(ui);
 
             ui.separator();
             ui.horizontal(|ui| {
-                let label = match self.kind {
-                    ToolKind::Rename => "Rename",
-                    ToolKind::Move => "Move",
-                };
-                if ui.add_enabled(verdict.is_ok(), egui::Button::new(label)).clicked() {
+                if ui.add_enabled(verdict.is_ok(), egui::Button::new("Change")).clicked() {
                     outcome = self.confirm();
                 }
                 if ui.button("Cancel").clicked() {
@@ -253,9 +221,7 @@ impl ToolDialog {
             && self.selected != Some(id)
         {
             self.selected = Some(id);
-            if let ToolKind::Rename = self.kind
-                && let Some(t) = self.selected_tag()
-            {
+            if let Some(t) = self.selected_tag() {
                 self.text = t.tag.name.clone();
             }
             self.target_highlight = None;
@@ -267,7 +233,7 @@ impl ToolDialog {
     }
 
     /// Existing tags (other than the one being moved) starting with the
-    /// "To" text, excluding an exact match.
+    /// "Change to" text, excluding an exact match.
     fn target_matches(&self) -> Vec<&TagCount> {
         let typed = self.text.trim().to_lowercase();
         if typed.is_empty() {
@@ -281,7 +247,7 @@ impl ToolDialog {
             .collect()
     }
 
-    /// ↑/↓/Enter/Tab for the "To" suggestions, taken before the field sees
+    /// ↑/↓/Enter/Tab for the "Change to" suggestions, taken before the field sees
     /// them. Enter without a highlight is left alone (it confirms).
     fn target_keys(&mut self, ui: &egui::Ui, field_id: Id) {
         if !ui.memory(|m| m.has_focus(field_id)) {
@@ -316,7 +282,7 @@ impl ToolDialog {
         }
     }
 
-    /// Existing tags matching the "To" text, clickable to fill it in.
+    /// Existing tags matching the "Change to" text, clickable to fill it in.
     fn target_suggestions(&mut self, ui: &mut egui::Ui) {
         let mut pick = None;
         ui.horizontal_wrapped(|ui| {
@@ -349,40 +315,28 @@ impl ToolDialog {
             return Err("Enter a name.".into());
         }
         let images = |n: u64| format!("{n} image{}", if n == 1 { "" } else { "s" });
-        match self.kind {
-            ToolKind::Rename => match self.existing(name) {
-                Some(other) if other.tag.id != tag.tag.id => Err(format!(
-                    "A tag named “{}” already exists. Use “Move images…” to merge them.",
-                    other.tag.name
-                )),
-                _ if name == tag.tag.name => Err("That's the current name.".into()),
-                _ => Ok(format!("“{}” will be renamed on {}.", tag.tag.name, images(tag.count))),
-            },
-            ToolKind::Move => match self.existing(name) {
-                Some(other) if other.tag.id == tag.tag.id => Err("Choose a different tag to move to.".into()),
-                Some(other) => Ok(format!(
-                    "{} will move from “{}” to the existing “{}”; “{}” will be deleted.",
-                    images(tag.count),
-                    tag.tag.name,
-                    other.tag.name,
-                    tag.tag.name
-                )),
-                None => Ok(format!(
-                    "{} will move from “{}” to a new tag “{name}”; “{}” will be deleted.",
-                    images(tag.count),
-                    tag.tag.name,
-                    tag.tag.name
-                )),
-            },
+        match self.existing(name) {
+            Some(other) if other.tag.id != tag.tag.id => Ok(format!(
+                "Changing tag “{}” to the existing “{}”: its {} join “{}”, and “{}” is deleted.",
+                tag.tag.name,
+                other.tag.name,
+                images(tag.count),
+                other.tag.name,
+                tag.tag.name
+            )),
+            _ if name == tag.tag.name => Err("That's the current name.".into()),
+            _ => Ok(format!("Renaming tag “{}” to “{name}” ({}).", tag.tag.name, images(tag.count))),
         }
     }
 
     fn confirm(&self) -> Outcome {
         let Some(tag) = self.selected else { return Outcome::Pending };
         let text = self.text.trim().to_owned();
-        match self.kind {
-            ToolKind::Rename => Outcome::Rename { tag, new_name: text },
-            ToolKind::Move => Outcome::Move { from: tag, to: text },
+        // An existing tag (other than this one, which may just change case)
+        // takes over the images; otherwise this is a plain rename.
+        match self.existing(&text) {
+            Some(other) if other.tag.id != tag => Outcome::Move { from: tag, to: text },
+            _ => Outcome::Rename { tag, new_name: text },
         }
     }
 }

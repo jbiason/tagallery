@@ -27,7 +27,7 @@ use tagallery::tag_editor::TagEditor;
 use sidebar::Sidebar;
 use similar::{Fingerprinter, SimilarDialog, SimilarSearch};
 use tag_dialog::{Env, Outcome, TagDialog};
-use tag_tools::{ToolDialog, ToolKind};
+use tag_tools::ToolDialog;
 use thumbnails::ThumbnailCache;
 use viewer::Viewer;
 
@@ -301,7 +301,7 @@ impl App {
             sidebar::Action::Remove(tag) => self.gallery.remove_filter(db, tag),
             sidebar::Action::Clear => self.gallery.clear_filter(db),
             sidebar::Action::Rename(tag) => {
-                let dialog = ToolDialog::new(ToolKind::Rename, db, tag);
+                let dialog = ToolDialog::new(db, tag);
                 self.tool = self.report(dialog);
                 return;
             }
@@ -315,11 +315,6 @@ impl App {
             }
             sidebar::Action::AddVault => {
                 self.add_vault = true;
-                return;
-            }
-            sidebar::Action::MoveImages => {
-                let dialog = ToolDialog::new(ToolKind::Move, db, None);
-                self.tool = self.report(dialog);
                 return;
             }
         };
@@ -523,7 +518,7 @@ impl App {
             ),
             tag_tools::Outcome::Move { from, to } => (
                 self.library.move_tag(from, &to).map(|_| ()),
-                format!("Moved images to “{to}”."),
+                format!("Changed tag to the existing “{to}”."),
             ),
         };
         if self.report(result).is_none() {

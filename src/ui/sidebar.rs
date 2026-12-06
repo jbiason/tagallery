@@ -4,7 +4,7 @@
 //! Keys: Ctrl+F focuses the search box; Enter adds the first match; Esc
 //! clears the search. Tab moves between the grid and the sidebar; there, Up
 //! and Down go through the filter tags, the search box and the tag list, and
-//! Enter removes a filter tag or adds a listed one. A, D, R and M trigger the
+//! Enter removes a filter tag or adds a listed one. A, D and R trigger the
 //! buttons at the bottom while no text field has focus.
 
 use eframe::egui::{self, Id, Key, Modifiers, RichText};
@@ -15,9 +15,8 @@ pub enum Action {
     Add(Tag),
     Remove(TagId),
     Clear,
-    /// Open the rename dialog, optionally with a tag preselected.
+    /// Open the change tag dialog, optionally with a tag preselected.
     Rename(Option<TagId>),
-    MoveImages,
     AddImages,
     AddFolder,
     AddVault,
@@ -230,11 +229,10 @@ impl Sidebar {
             if wide(ui, "Add folder…", "D").clicked() {
                 action = Some(Action::AddFolder);
             }
-            if wide(ui, "Rename tag…", "R").clicked() {
+            let change = wide(ui, "Change tag…", "R")
+                .on_hover_text("Rename a tag, or move its images to another tag");
+            if change.clicked() {
                 action = Some(Action::Rename(None));
-            }
-            if wide(ui, "Move images…", "M").on_hover_text("Move all images from one tag to another").clicked() {
-                action = Some(Action::MoveImages);
             }
             ui.add_space(2.0);
         });
@@ -254,7 +252,7 @@ impl Sidebar {
             for (index, tc) in matches.iter().enumerate() {
                 let highlighted = self.spot == Some(Spot::Tag(index));
                 let row = ui.horizontal(|ui| {
-                    if ui.small_button("✏").on_hover_text("Rename").clicked() {
+                    if ui.small_button("✏").on_hover_text("Change this tag").clicked() {
                         action = Some(Action::Rename(Some(tc.tag.id)));
                     }
                     let label = ui.add(egui::Button::selectable(highlighted, &tc.tag.name).truncate());
@@ -281,7 +279,7 @@ impl Sidebar {
     }
 }
 
-/// A, D, R and M: the same as the buttons at the bottom of the sidebar.
+/// A, D and R: the same as the buttons at the bottom of the sidebar.
 fn button_shortcut(ui: &egui::Ui) -> Option<Action> {
     ui.input_mut(|i| {
         let action = if i.consume_key(Modifiers::NONE, Key::A) {
@@ -290,8 +288,6 @@ fn button_shortcut(ui: &egui::Ui) -> Option<Action> {
             Action::AddFolder
         } else if i.consume_key(Modifiers::NONE, Key::R) {
             Action::Rename(None)
-        } else if i.consume_key(Modifiers::NONE, Key::M) {
-            Action::MoveImages
         } else {
             return None;
         };
