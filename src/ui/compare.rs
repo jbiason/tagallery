@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use eframe::egui::{self, Id, RichText};
+use eframe::egui::{self, Id, Key, Modifiers, RichText};
 use tagallery::db::{Database, ImageId, SimilarImage};
 use tagallery::similar::Fingerprint;
 
@@ -64,6 +64,21 @@ impl CompareDialog {
         &self.existing.image.path
     }
 
+    /// K keeps the library's image, R replaces it. Read before any modal is
+    /// shown, so the letters never reach the tag input behind this dialog.
+    /// (Esc, for Close, is handled by the tag dialog.)
+    pub fn shortcut(&self, ctx: &egui::Context) -> Option<Outcome> {
+        ctx.input_mut(|i| {
+            if i.consume_key(Modifiers::NONE, Key::K) {
+                Some(Outcome::KeepExisting)
+            } else if i.consume_key(Modifiers::NONE, Key::R) {
+                Some(Outcome::Replace(self.existing.image.id))
+            } else {
+                None
+            }
+        })
+    }
+
     /// `incoming_print`: the incoming image's fingerprint, once known.
     /// `incoming_tags`: the tags chosen for it so far in the add dialog.
     /// Esc is handled by the caller (see [`super::tag_dialog`]).
@@ -109,7 +124,7 @@ impl CompareDialog {
             });
 
             ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                ui.weak("Moving to the trash can be undone from the desktop's trash · Esc to go back");
+                ui.weak("Moving to the trash can be undone from the desktop's trash");
                 // Each side's button centred under its image, Close in the
                 // middle, between the two.
                 let gap = ui.spacing().item_spacing.x;
@@ -124,14 +139,14 @@ impl CompareDialog {
                 };
                 centred(ui, left_half, &mut |ui| {
                     let keep = ui
-                        .button("Keep this and delete incoming")
+                        .add(egui::Button::new("Keep this and delete incoming").shortcut_text("K"))
                         .on_hover_text("Move the image being added to the trash, and go on to the next one");
                     if keep.clicked() {
                         outcome = Outcome::KeepExisting;
                     }
                 });
                 centred(ui, right_half, &mut |ui| {
-                    let replace = ui.button("Replace with incoming").on_hover_text(
+                    let replace = ui.add(egui::Button::new("Replace with incoming").shortcut_text("R")).on_hover_text(
                         "Move the library's image to the trash, and add this one with the library image's tags",
                     );
                     if replace.clicked() {
@@ -139,7 +154,7 @@ impl CompareDialog {
                     }
                 });
                 centred(ui, row, &mut |ui| {
-                    if ui.button("Close").on_hover_text("Back to adding, nothing changes").clicked() {
+                    if ui.add(egui::Button::new("Close").shortcut_text("Esc")).on_hover_text("Back to adding, nothing changes").clicked() {
                         outcome = Outcome::Close;
                     }
                 });

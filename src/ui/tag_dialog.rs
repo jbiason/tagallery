@@ -149,6 +149,7 @@ impl TagDialog {
         if self.compare.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             self.close_compare();
         }
+        let mut compared = self.compare.as_ref().and_then(|dialog| dialog.shortcut(ctx));
 
         let window = ctx.content_rect().size() * WINDOW_SHARE;
         let modal = egui::Modal::new(Id::unique("tag-dialog")).show(ctx, |ui| {
@@ -172,7 +173,8 @@ impl TagDialog {
         });
         if let Some(dialog) = &mut self.compare {
             let print = self.similar.as_ref().and_then(SimilarSearch::print);
-            match dialog.show(ctx, image, print, self.editor.tags(), viewer, thumbs) {
+            let shown = dialog.show(ctx, image, print, self.editor.tags(), viewer, thumbs);
+            match compared.take().unwrap_or(shown) {
                 compare::Outcome::Pending => {}
                 compare::Outcome::Close => self.close_compare(),
                 compare::Outcome::KeepExisting => outcome = Outcome::Delete,

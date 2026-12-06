@@ -250,6 +250,14 @@ image comes back with its tags.
 | Ctrl+Enter   | Save                                     |
 | Ctrl+C       | Copy the image to the clipboard (copies the text instead when some is selected in the input) |
 
+**Compare (🔍 on a similar image, while adding)**
+
+| Key | Action                                             |
+|-----|----------------------------------------------------|
+| K   | Keep the library's image, move the new one to the trash |
+| R   | Replace the library's image with the new one       |
+| Esc | Close, back to adding                              |
+
 **Add folder**
 
 | Key | Action                       |
