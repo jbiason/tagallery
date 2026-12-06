@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, Key, Modifiers};
 use tagallery::db::ImageId;
 use tagallery::gallery::Gallery;
-use tagallery::library::{IMAGE_EXTENSIONS, Library, ScanCandidate};
+use tagallery::library::{IMAGE_EXTENSIONS, Library, Removal, ScanCandidate};
 use tagallery::tag_editor::TagEditor;
 
 use sidebar::Sidebar;
@@ -37,27 +37,54 @@ struct AddQueue {
     rest: VecDeque<ScanCandidate>,
     total: usize,
     added: usize,
+    deleted: usize,
 }
 
 impl AddQueue {
     fn new(mut candidates: VecDeque<ScanCandidate>) -> Option<Self> {
         let total = candidates.len();
         let first = candidates.pop_front()?;
-        Some(Self::with(first, candidates, total, 0))
+        Some(Self::with(first, candidates, total, 0, 0))
     }
 
-    fn with(current: ScanCandidate, rest: VecDeque<ScanCandidate>, total: usize, added: usize) -> Self {
+    fn with(current: ScanCandidate, rest: VecDeque<ScanCandidate>, total: usize, added: usize, deleted: usize) -> Self {
         let position = total - rest.len();
         let title = format!("Add image ({position} of {total})");
         let editor = TagEditor::new(current.tags.clone().unwrap_or_default());
-        Self { dialog: TagDialog::new(title, editor, true), current, rest, total, added }
+        let mut dialog = TagDialog::new(title, editor, true);
+        dialog.deletable = true;
+        Self { dialog, current, rest, total, added, deleted }
     }
 
     /// Moves to the next image, or `None` when done.
     fn advance(mut self) -> Option<Self> {
         let next = self.rest.pop_front()?;
-        Some(Self::with(next, self.rest, self.total, self.added))
+        Some(Self::with(next, self.rest, self.total, self.added, self.deleted))
     }
+
+    /// "Added 3 images, deleted 1" for the status bar.
+    fn summary(&self) -> String {
+        let mut text = format!("Added {} image(s)", self.added);
+        if self.deleted > 0 {
+            text.push_str(&format!(", deleted {}", self.deleted));
+        }
+        text
+    }
+}
+
+/// Where a deletion was asked from, to know what to do after it.
+#[derive(Clone, Copy)]
+enum DeleteFrom {
+    FullView,
+    Adding,
+}
+
+/// A file that couldn't go to the trash, waiting for the user to decide
+/// whether to delete it for good.
+struct PendingDelete {
+    path: PathBuf,
+    reason: String,
+    from: DeleteFrom,
 }
 
 /// What the native file dialog returned (`None`: cancelled).
@@ -127,6 +154,7 @@ pub struct App {
     title: String,
     /// "Add vault…" was clicked; [`Root`] picks the folder and switches.
     add_vault: bool,
+    confirm_delete: Option<PendingDelete>,
 }
 
 impl App {
@@ -152,11 +180,16 @@ impl App {
             status: None,
             title: APP_TITLE.to_owned(),
             add_vault: false,
+            confirm_delete: None,
         })
     }
 
     fn dialog_open(&self) -> bool {
-        self.adding.is_some() || self.editing.is_some() || self.tool.is_some() || self.folder.is_some()
+        self.adding.is_some()
+            || self.editing.is_some()
+            || self.tool.is_some()
+            || self.folder.is_some()
+            || self.confirm_delete.is_some()
     }
 
     fn report<T>(&mut self, result: tagallery::Result<T>) -> Option<T> {
@@ -523,8 +556,87 @@ impl App {
             ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
             self.start_editing();
         }
+        if pressed(Key::Delete)
+            && let Some(image) = self.gallery.selected()
+        {
+            let path = image.path.clone();
+            self.delete(path, Removal::Trash, DeleteFrom::FullView);
+        }
         if pressed(Key::Escape) {
             self.close_full_view();
+        }
+    }
+
+    /// Deletes an image file (see [`Library::delete`]). If it can't go to
+    /// the trash, asks whether to delete it for good.
+    fn delete(&mut self, path: PathBuf, how: Removal, from: DeleteFrom) {
+        let result = self.library.delete(&path, how);
+        if let Err(tagallery::Error::Trash { reason, .. }) = result {
+            self.confirm_delete = Some(PendingDelete { path, reason, from });
+            return;
+        }
+        let warnings = self.library.take_warnings();
+        if let Err(e) = result {
+            self.status = Some(format!("Error: {e}"));
+            return;
+        }
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let mut status = match how {
+            Removal::Trash => format!("Moved {name} to the trash."),
+            Removal::Permanent => format!("Deleted {name}."),
+        };
+        if !warnings.is_empty() {
+            status.push_str(&format!(" Warning: {}", warnings.join("; ")));
+        }
+        match from {
+            DeleteFrom::FullView => {
+                self.status = Some(status);
+                self.open_tags = None;
+                let refreshed = self.gallery.refresh(self.library.db());
+                self.report(refreshed);
+                if self.gallery.selected().is_none() {
+                    self.close_full_view();
+                }
+            }
+            DeleteFrom::Adding => {
+                // Reported in the queue's summary when it ends.
+                if let Some(queue) = &mut self.adding {
+                    queue.deleted += 1;
+                }
+                self.status = Some(status);
+                self.next_in_queue();
+            }
+        }
+    }
+
+    /// Asks whether to delete a file for good after the trash failed.
+    fn confirm_delete_ui(&mut self, ctx: &egui::Context) {
+        let Some(pending) = &self.confirm_delete else { return };
+        let mut confirmed = false;
+        let mut cancelled = false;
+        let modal = egui::Modal::new(egui::Id::unique("confirm-delete")).show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.heading("Delete permanently?");
+            ui.add_space(8.0);
+            let name = pending.path.file_name().unwrap_or_default().to_string_lossy();
+            ui.add(egui::Label::new(format!("{name} couldn't be moved to the trash: {}", pending.reason)).wrap());
+            ui.add_space(4.0);
+            ui.label("Delete it permanently instead? This can't be undone.");
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Delete permanently").clicked() {
+                    confirmed = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    cancelled = true;
+                }
+            });
+        });
+        if confirmed {
+            let pending = self.confirm_delete.take().expect("pending delete");
+            self.delete(pending.path, Removal::Permanent, pending.from);
+        } else if cancelled || modal.should_close() {
+            self.confirm_delete = None;
         }
     }
 
@@ -558,7 +670,7 @@ impl App {
         painter.text(
             bar.right_center() - egui::vec2(12.0, 0.0),
             egui::Align2::RIGHT_CENTER,
-            "← → navigate · E edit tags · Ctrl+C copy · F11 fullscreen · Esc back",
+            "← → navigate · E edit tags · Del delete · Ctrl+C copy · F11 fullscreen · Esc back",
             font,
             egui::Color32::GRAY,
         );
@@ -657,12 +769,15 @@ impl App {
                     self.viewer.clear();
                 }
             }
-            Outcome::Skip | Outcome::Cancel => {}
+            Outcome::Skip | Outcome::Cancel | Outcome::Delete => {}
         }
         self.editing = None;
     }
 
     fn adding_ui(&mut self, ctx: &egui::Context) {
+        if self.confirm_delete.is_some() {
+            return; // the confirmation is about this dialog's image
+        }
         let Some(queue) = &mut self.adding else { return };
         let next = queue.rest.front().map(|c| c.path.as_path());
         let shown = queue.dialog.show(
@@ -691,18 +806,28 @@ impl App {
                 }
             }
             Outcome::Skip => {}
+            Outcome::Delete => {
+                let path = queue.current.path.clone();
+                self.delete(path, Removal::Trash, DeleteFrom::Adding);
+                return;
+            }
             Outcome::Cancel => {
                 let left = queue.rest.len() + 1;
-                self.status = Some(format!("Added {} image(s); {left} not added.", queue.added));
+                self.status = Some(format!("{}; {left} not added.", queue.summary()));
                 self.adding = None;
                 return;
             }
         }
-        let queue = self.adding.take().expect("queue present");
-        let added = queue.added;
+        self.next_in_queue();
+    }
+
+    /// Moves the add queue on to its next image, or ends it.
+    fn next_in_queue(&mut self) {
+        let Some(queue) = self.adding.take() else { return };
+        let summary = queue.summary();
         self.adding = queue.advance();
         if self.adding.is_none() {
-            self.status = Some(format!("Added {added} image(s)."));
+            self.status = Some(format!("{summary}."));
         }
     }
 }
@@ -723,6 +848,7 @@ impl eframe::App for App {
 
         self.adding_ui(&ctx);
         self.editing_ui(&ctx);
+        self.confirm_delete_ui(&ctx);
         self.update_title(&ctx);
         self.tool_ui(&ctx);
         self.folder_ui(&ctx);

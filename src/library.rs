@@ -25,6 +25,15 @@ pub struct ScanCandidate {
     pub tags: Option<Vec<String>>,
 }
 
+/// How [`Library::delete`] gets rid of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removal {
+    /// Into the desktop's trash, from where it can be restored.
+    Trash,
+    /// Deleted for good.
+    Permanent,
+}
+
 /// Result of [`Library::candidates`].
 #[derive(Debug, Default)]
 pub struct Candidates {
@@ -94,6 +103,37 @@ impl Library {
             self.warn(&thumbs::thumbnail_path(&path), e);
         }
         Ok(id)
+    }
+
+    /// Deletes an image file, whether it's in the library or not (e.g. one
+    /// about to be added): the file and its `.tag` file go to the trash (or
+    /// are deleted, see [`Removal`]), its thumbnail is deleted, and the
+    /// library forgets it. If the image itself can't be removed, nothing
+    /// changes; with [`Removal::Trash`] the error is then [`Error::Trash`].
+    /// A library image whose file is already gone is just forgotten.
+    pub fn delete(&mut self, path: &Path, how: Removal) -> Result<()> {
+        let known = self.db.image_by_path(path)?;
+        if path.exists() {
+            remove_file(path, how)?;
+        } else if known.is_none() {
+            return Err(Error::NotAFile(path.to_path_buf()));
+        } // else: already gone from disk, so only the library entry is left
+        let tag_file = tagfile::tag_file_path(path);
+        if tag_file.exists()
+            && let Err(e) = remove_file(&tag_file, how)
+        {
+            self.warn(&tag_file, e);
+        }
+        let thumb = thumbs::thumbnail_path(path);
+        if thumb.exists()
+            && let Err(e) = fs::remove_file(&thumb)
+        {
+            self.warn(&thumb, e.into());
+        }
+        if let Some(image) = known {
+            self.db.remove_image(image.id)?;
+        }
+        Ok(())
     }
 
     /// Replaces the tags of an image and updates its `.tag` file.
@@ -215,6 +255,14 @@ impl Library {
     }
 }
 
+fn remove_file(path: &Path, how: Removal) -> Result<()> {
+    match how {
+        Removal::Trash => trash::delete(path)
+            .map_err(|e| Error::Trash { path: path.to_path_buf(), reason: e.to_string() }),
+        Removal::Permanent => Ok(fs::remove_file(path)?),
+    }
+}
+
 pub fn is_image(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -255,6 +303,35 @@ mod tests {
         assert_eq!(tag_file(&img), "cat\ncute\n");
         assert!(thumbs::thumbnail_path(&img).is_file());
         assert!(lib.take_warnings().is_empty());
+    }
+
+    #[test]
+    fn delete_removes_file_sidecars_and_entry() {
+        let (_dir, root) = temp_root();
+        let kept = image_file(&root, "kept.png");
+        let gone = image_file(&root, "gone.png");
+        let mut lib = library(&root);
+        lib.add_image(&kept, &["x"]).unwrap();
+        lib.add_image(&gone, &["x", "y"]).unwrap();
+
+        lib.delete(&gone, Removal::Permanent).unwrap();
+        assert!(!gone.exists());
+        assert!(!tagfile::tag_file_path(&gone).exists());
+        assert!(!thumbs::thumbnail_path(&gone).exists());
+        assert!(lib.db().image_by_path(&gone).unwrap().is_none());
+        assert!(lib.db().tag_by_name("y").unwrap().is_none());
+        assert!(kept.exists() && tagfile::tag_file_path(&kept).exists());
+        assert!(lib.take_warnings().is_empty());
+
+        // Not in the library: only the file goes.
+        let loose = image_file(&root, "loose.png");
+        lib.delete(&loose, Removal::Permanent).unwrap();
+        assert!(!loose.exists());
+        // A missing file is an error, unless the library still lists it.
+        assert!(matches!(lib.delete(&loose, Removal::Permanent), Err(Error::NotAFile(_))));
+        fs::remove_file(&kept).unwrap();
+        lib.delete(&kept, Removal::Permanent).unwrap();
+        assert!(lib.db().images_with_tags(&[]).unwrap().is_empty());
     }
 
     #[test]

@@ -8,7 +8,8 @@
 //! Keys while typing: ↑/↓ pick a suggestion, Enter adds it, Tab completes the
 //! text, Backspace on empty input removes the last tag, Ctrl+Enter saves,
 //! Esc cancels. Ctrl+C copies the image to the clipboard (unless text is
-//! selected in the input, which it then copies as usual).
+//! selected in the input, which it then copies as usual). When deleting is
+//! allowed, Delete on empty input deletes the image.
 
 use std::path::Path;
 
@@ -33,6 +34,8 @@ pub enum Outcome {
     Skip,
     /// Close the dialog (and stop any remaining queue).
     Cancel,
+    /// Delete the image file.
+    Delete,
 }
 
 fn input_id() -> Id {
@@ -62,6 +65,8 @@ pub struct TagDialog {
     pub editor: TagEditor,
     /// Shows a "Skip" button (for queues of images to add).
     pub skippable: bool,
+    /// Shows a "Delete" button and takes the Delete key.
+    pub deletable: bool,
     focus_requested: bool,
     /// The highlight moved by key this frame (scroll it into view).
     highlight_moved: bool,
@@ -69,7 +74,7 @@ pub struct TagDialog {
 
 impl TagDialog {
     pub fn new(title: String, editor: TagEditor, skippable: bool) -> Self {
-        Self { title, editor, skippable, focus_requested: false, highlight_moved: false }
+        Self { title, editor, skippable, deletable: false, focus_requested: false, highlight_moved: false }
     }
 
     /// `in_library`: whether `image` is already in the library (its
@@ -90,6 +95,11 @@ impl TagDialog {
         let mut copy = take_image_copy(ctx);
         let neighbours: Vec<&Path> = next.into_iter().collect();
         viewer.focus(ctx, image, &neighbours);
+        // In the input, Delete deletes text as usual while there is some.
+        let typing = ctx.memory(|m| m.has_focus(input_id())) && !self.editor.input().is_empty();
+        if self.deletable && !typing && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete)) {
+            outcome = Outcome::Delete;
+        }
 
         let window = ctx.content_rect().size() * WINDOW_SHARE;
         let modal = egui::Modal::new(Id::unique("tag-dialog")).show(ctx, |ui| {
@@ -140,7 +150,11 @@ impl TagDialog {
         }
 
         ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-            ui.weak("Ctrl+Enter to save · Ctrl+C to copy the image · Esc to cancel");
+            if self.deletable {
+                ui.weak("Ctrl+Enter to save · Ctrl+C to copy the image · Del (with no text typed) to delete it · Esc to cancel");
+            } else {
+                ui.weak("Ctrl+Enter to save · Ctrl+C to copy the image · Esc to cancel");
+            }
             ui.horizontal(|ui| {
                 let can_save = !self.editor.tags().is_empty();
                 let save = ui.add_enabled(can_save, egui::Button::new("Save"));
@@ -158,6 +172,9 @@ impl TagDialog {
                 }
                 if ui.button("Copy image").on_hover_text("Copy the image to the clipboard (Ctrl+C)").clicked() {
                     *copy = true;
+                }
+                if self.deletable && ui.button("Delete").on_hover_text("Move the image file to the trash (Del)").clicked() {
+                    outcome = Some(Outcome::Delete);
                 }
             });
             ui.separator();

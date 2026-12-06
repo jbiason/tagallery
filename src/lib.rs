@@ -32,6 +32,10 @@ pub enum Error {
     NonUtf8Path(PathBuf),
     #[error("{} is outside the library folder {} (images must be in the database's folder or below it)", path.display(), root.display())]
     OutsideLibrary { path: PathBuf, root: PathBuf },
+    /// The file couldn't be moved to the trash (nothing was deleted); it
+    /// can still be deleted for good, see [`library::Removal`].
+    #[error("couldn't move {} to the trash: {reason}", path.display())]
+    Trash { path: PathBuf, reason: String },
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
