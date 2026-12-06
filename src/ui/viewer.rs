@@ -73,17 +73,21 @@ impl Viewer {
         self.copying = Some(Copying::Running(path.to_path_buf()));
     }
 
-    /// Sets the image being viewed; prefetches `neighbours` and drops the rest.
+    /// Sets the image being viewed; prefetches `neighbours`. When the
+    /// image changes, everything else is dropped; while it stays, new
+    /// neighbours are only added (e.g. a second image shown next to it).
     pub fn focus(&mut self, ctx: &egui::Context, current: &Path, neighbours: &[&Path]) {
-        if self.current.as_deref() == Some(current) {
+        let missing = |p: &&Path| !self.slots.contains_key(*p);
+        if self.current.as_deref() == Some(current) && !neighbours.iter().any(missing) {
             return;
         }
-        self.current = Some(current.to_path_buf());
-        self.started = ctx.input(|i| i.time);
-
-        let wanted = |p: &Path| p == current || neighbours.contains(&p);
-        self.slots.retain(|p, _| wanted(p));
-        self.loader.retain_queued(|(p, _)| wanted(p));
+        if self.current.as_deref() != Some(current) {
+            self.current = Some(current.to_path_buf());
+            self.started = ctx.input(|i| i.time);
+            let wanted = |p: &Path| p == current || neighbours.contains(&p);
+            self.slots.retain(|p, _| wanted(p));
+            self.loader.retain_queued(|(p, _)| wanted(p));
+        }
 
         let max_side = ctx.input(|i| i.max_texture_side).min(MAX_SIDE) as u32;
         // Requested last = served first (the loader is LIFO).

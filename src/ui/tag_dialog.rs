@@ -10,13 +10,16 @@
 //! Esc cancels. Ctrl+C copies the image to the clipboard (unless text is
 //! selected in the input, which it then copies as usual). When deleting is
 //! allowed, Delete on empty input deletes the image.
+//!
+//! In the similar-images list, 🔍 opens a [`CompareDialog`] on top.
 
 use std::path::Path;
 
 use eframe::egui::{self, Id, Key, Modifiers, RichText};
-use tagallery::db::Database;
+use tagallery::db::{Database, ImageId};
 use tagallery::tag_editor::{Suggestion, TagEditor};
 
+use super::compare::{self, CompareDialog};
 use super::similar::{Fingerprinter, SimilarSearch};
 use super::thumbnails::ThumbnailCache;
 use super::viewer::Viewer;
@@ -37,6 +40,9 @@ pub enum Outcome {
     Cancel,
     /// Delete the image file.
     Delete,
+    /// Delete this library image and add the image in its place, with its
+    /// tags.
+    Replace(ImageId),
 }
 
 /// What the dialog reads from and draws with.
@@ -87,6 +93,8 @@ pub struct TagDialog {
     pub deletable: bool,
     /// Lists similar images already in the library.
     pub similar: Option<SimilarSearch>,
+    /// Comparing the image with one of the similar ones.
+    compare: Option<CompareDialog>,
     focus_requested: bool,
     /// The highlight moved by key this frame (scroll it into view).
     highlight_moved: bool,
@@ -100,6 +108,7 @@ impl TagDialog {
             skippable,
             deletable: false,
             similar: None,
+            compare: None,
             focus_requested: false,
             highlight_moved: false,
         }
@@ -119,12 +128,22 @@ impl TagDialog {
         let Env { db, viewer, thumbs, fingerprints, indexing } = env;
         let mut outcome = Outcome::Pending;
         let mut copy = take_image_copy(ctx);
-        let neighbours: Vec<&Path> = next.into_iter().collect();
+        let compared = self.compare.as_ref().map(|c| c.existing_path().to_path_buf());
+        let neighbours: Vec<&Path> = next.into_iter().chain(compared.as_deref()).collect();
         viewer.focus(ctx, image, &neighbours);
         // In the input, Delete deletes text as usual while there is some.
         let typing = ctx.memory(|m| m.has_focus(input_id())) && !self.editor.input().is_empty();
-        if self.deletable && !typing && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete)) {
+        if self.deletable
+            && !typing
+            && self.compare.is_none()
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete))
+        {
             outcome = Outcome::Delete;
+        }
+        // Esc closes the comparison first. Handled here, before any modal
+        // is shown, so this dialog doesn't take it as its own.
+        if self.compare.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.close_compare();
         }
 
         let window = ctx.content_rect().size() * WINDOW_SHARE;
@@ -147,10 +166,19 @@ impl TagDialog {
                 });
             });
         });
+        if let Some(dialog) = &mut self.compare {
+            let print = self.similar.as_ref().and_then(SimilarSearch::print);
+            match dialog.show(ctx, image, print, self.editor.tags(), viewer, thumbs) {
+                compare::Outcome::Pending => {}
+                compare::Outcome::Close => self.close_compare(),
+                compare::Outcome::KeepExisting => outcome = Outcome::Delete,
+                compare::Outcome::Replace(id) => outcome = Outcome::Replace(id),
+            }
+        }
         if copy {
             viewer.copy_to_clipboard(image);
         }
-        if modal.should_close() && matches!(outcome, Outcome::Pending) {
+        if self.compare.is_none() && modal.should_close() && matches!(outcome, Outcome::Pending) {
             outcome = Outcome::Cancel;
         }
         // Ctrl+Enter with nothing chosen yet does nothing rather than saving
@@ -181,8 +209,12 @@ impl TagDialog {
             ui.weak(format!("{w} × {h}"));
         }
         ui.add_space(8.0);
-        if let Some(search) = &mut self.similar {
-            search.compact_ui(ui, db, fingerprints, thumbs, indexing);
+        if let Some(search) = &mut self.similar
+            && let Some(existing) = search.compact_ui(ui, db, fingerprints, thumbs, indexing)
+        {
+            self.compare = Some(CompareDialog::new(db, existing, image));
+            // Typing shouldn't reach the tag input behind the comparison.
+            ui.memory_mut(|m| m.surrender_focus(input_id()));
         }
 
         self.chips(ui);
@@ -227,6 +259,11 @@ impl TagDialog {
             });
         });
         outcome
+    }
+
+    fn close_compare(&mut self) {
+        self.compare = None;
+        self.focus_requested = false; // back to the tag input
     }
 
     fn chips(&mut self, ui: &mut egui::Ui) {

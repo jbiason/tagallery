@@ -37,6 +37,10 @@ pub enum Error {
     /// can still be deleted for good, see [`library::Removal`].
     #[error("couldn't move {} to the trash: {reason}", path.display())]
     Trash { path: PathBuf, reason: String },
+    #[error("the image is no longer in the library")]
+    UnknownImage(db::ImageId),
+    #[error("{} can't replace itself", .0.display())]
+    SameImage(PathBuf),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

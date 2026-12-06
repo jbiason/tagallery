@@ -23,7 +23,9 @@ rather than by digging through folders.
   through the "Create" entry at the top of the list.
 - **Similar images.** Adding an image warns when the library already has
   one that looks alike (resized, re-encoded or slightly edited), with its
-  size. In full view, S lists the images similar to the open one, with their
+  size. The 🔍 button next to a match shows both side by side, to keep the
+  library's image (the new one goes to the trash) or replace it with the new
+  one, which takes over its tags. In full view, S lists the images similar to the open one, with their
   sizes and tags. Libraries from older versions are indexed in the
   background the first time they're opened.
 - **Delete.** Del deletes the image open in full view, or the one being

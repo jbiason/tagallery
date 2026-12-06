@@ -147,6 +147,26 @@ impl Library {
         Ok(())
     }
 
+    /// Replaces a library image with another file (e.g. a better copy about
+    /// to be added): `existing` is deleted as with [`Library::delete`], and
+    /// `incoming` is added with the tags `existing` had. If `existing`
+    /// can't be removed, nothing changes (with [`Removal::Trash`] the error
+    /// is then [`Error::Trash`]).
+    pub fn replace(&mut self, existing: ImageId, incoming: &Path, how: Removal) -> Result<ImageId> {
+        let image = self.db.image(existing)?.ok_or(Error::UnknownImage(existing))?;
+        let incoming = self.resolve(incoming)?;
+        if !incoming.is_file() {
+            return Err(Error::NotAFile(incoming));
+        }
+        if incoming == image.path {
+            return Err(Error::SameImage(incoming));
+        }
+        let tags: Vec<String> = self.db.tags_of(existing)?.into_iter().map(|t| t.name).collect();
+        self.delete(&image.path, how)?;
+        let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+        self.add_image(&incoming, &tags)
+    }
+
     /// Replaces the tags of an image and updates its `.tag` file.
     pub fn set_tags(&mut self, image: ImageId, tags: &[&str]) -> Result<()> {
         self.db.set_tags(image, tags)?;
@@ -353,6 +373,35 @@ mod tests {
         fs::remove_file(&kept).unwrap();
         lib.delete(&kept, Removal::Permanent).unwrap();
         assert!(lib.db().images_with_tags(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn replace_swaps_the_file_and_keeps_the_tags() {
+        let (_dir, root) = temp_root();
+        let old = image_file(&root, "old.png");
+        let new = image_file(&root, "new.png");
+        tagfile::write(&new, &["stale"]).unwrap();
+        let mut lib = library(&root);
+        let old_id = lib.add_image(&old, &["cat", "cute"]).unwrap();
+
+        let new_id = lib.replace(old_id, &new, Removal::Permanent).unwrap();
+        assert!(!old.exists());
+        assert!(!tagfile::tag_file_path(&old).exists());
+        assert!(!thumbs::thumbnail_path(&old).exists());
+        assert!(lib.db().image_by_path(&old).unwrap().is_none());
+        let names: Vec<_> = lib.db().tags_of(new_id).unwrap().into_iter().map(|t| t.name).collect();
+        assert_eq!(names, ["cat", "cute"]);
+        assert_eq!(tag_file(&new), "cat\ncute\n");
+        assert!(thumbs::thumbnail_path(&new).is_file());
+        assert!(lib.db().fingerprint(new_id).unwrap().is_some());
+        assert!(lib.take_warnings().is_empty());
+
+        // Nothing happens for a missing file or the image itself.
+        assert!(matches!(lib.replace(new_id, &root.join("gone.png"), Removal::Permanent), Err(Error::NotAFile(_))));
+        assert!(matches!(lib.replace(new_id, &new, Removal::Permanent), Err(Error::SameImage(_))));
+        assert!(new.exists() && lib.db().image(new_id).unwrap().is_some());
+        let other = image_file(&root, "other.png");
+        assert!(matches!(lib.replace(ImageId(9999), &other, Removal::Permanent), Err(Error::UnknownImage(_))));
     }
 
     #[test]

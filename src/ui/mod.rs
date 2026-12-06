@@ -1,6 +1,7 @@
 //! egui front end. All data logic lives in the `tagallery` core crate; this
 //! module only renders it and translates input into core calls.
 
+mod compare;
 mod fonts;
 mod grid;
 mod loader;
@@ -39,6 +40,7 @@ struct AddQueue {
     rest: VecDeque<ScanCandidate>,
     total: usize,
     added: usize,
+    replaced: usize,
     deleted: usize,
 }
 
@@ -46,28 +48,34 @@ impl AddQueue {
     fn new(mut candidates: VecDeque<ScanCandidate>) -> Option<Self> {
         let total = candidates.len();
         let first = candidates.pop_front()?;
-        Some(Self::with(first, candidates, total, 0, 0))
+        Some(Self::with(first, candidates, total, (0, 0, 0)))
     }
 
-    fn with(current: ScanCandidate, rest: VecDeque<ScanCandidate>, total: usize, added: usize, deleted: usize) -> Self {
+    /// `counts`: images added, replaced and deleted so far.
+    fn with(current: ScanCandidate, rest: VecDeque<ScanCandidate>, total: usize, counts: (usize, usize, usize)) -> Self {
+        let (added, replaced, deleted) = counts;
         let position = total - rest.len();
         let title = format!("Add image ({position} of {total})");
         let editor = TagEditor::new(current.tags.clone().unwrap_or_default());
         let mut dialog = TagDialog::new(title, editor, true);
         dialog.deletable = true;
         dialog.similar = Some(SimilarSearch::new(current.path.clone(), None, false));
-        Self { dialog, current, rest, total, added, deleted }
+        Self { dialog, current, rest, total, added, replaced, deleted }
     }
 
     /// Moves to the next image, or `None` when done.
     fn advance(mut self) -> Option<Self> {
         let next = self.rest.pop_front()?;
-        Some(Self::with(next, self.rest, self.total, self.added, self.deleted))
+        let counts = (self.added, self.replaced, self.deleted);
+        Some(Self::with(next, self.rest, self.total, counts))
     }
 
-    /// "Added 3 images, deleted 1" for the status bar.
+    /// "Added 3 images, replaced 1, deleted 1" for the status bar.
     fn summary(&self) -> String {
         let mut text = format!("Added {} image(s)", self.added);
+        if self.replaced > 0 {
+            text.push_str(&format!(", replaced {}", self.replaced));
+        }
         if self.deleted > 0 {
             text.push_str(&format!(", deleted {}", self.deleted));
         }
@@ -80,6 +88,8 @@ impl AddQueue {
 enum DeleteFrom {
     FullView,
     Adding,
+    /// Replacing this library image with the one being added.
+    Replacing(ImageId),
 }
 
 /// A file that couldn't go to the trash, waiting for the user to decide
@@ -686,7 +696,7 @@ impl App {
                     self.close_full_view();
                 }
             }
-            DeleteFrom::Adding => {
+            DeleteFrom::Adding | DeleteFrom::Replacing(_) => {
                 // Reported in the queue's summary when it ends.
                 if let Some(queue) = &mut self.adding {
                     queue.deleted += 1;
@@ -695,6 +705,47 @@ impl App {
                 self.next_in_queue();
             }
         }
+    }
+
+    /// Replaces a library image with the one being added (see
+    /// [`Library::replace`]). If the library's image can't go to the trash,
+    /// asks whether to delete it for good.
+    fn replace(&mut self, existing: ImageId, how: Removal) {
+        let Some(queue) = &self.adding else { return };
+        let incoming = queue.current.path.clone();
+        let old = self.library.db().image(existing).ok().flatten().map(|i| i.path);
+        let result = self.library.replace(existing, &incoming, how);
+        if let Err(tagallery::Error::Trash { path, reason }) = result {
+            self.confirm_delete = Some(PendingDelete { path, reason, from: DeleteFrom::Replacing(existing) });
+            return;
+        }
+        let warnings = self.library.take_warnings();
+        if let Err(e) = result {
+            self.status = Some(format!("Error: {e}"));
+            return; // keep the dialog open so the error can be read
+        }
+        let new_name = incoming.file_name().unwrap_or_default().to_string_lossy();
+        let mut status = format!("Added {new_name} in place of the library's similar image");
+        if let Some(old) = &old {
+            self.fingerprints.forget(old);
+            let old_name = old.file_name().unwrap_or_default().to_string_lossy();
+            status = match how {
+                Removal::Trash => format!("Replaced {old_name} (now in the trash) with {new_name}"),
+                Removal::Permanent => format!("Replaced {old_name} (deleted) with {new_name}"),
+            };
+        }
+        status.push('.');
+        if !warnings.is_empty() {
+            status.push_str(&format!(" Warning: {}", warnings.join("; ")));
+        }
+        self.status = Some(status);
+        self.open_tags = None;
+        let refreshed = self.gallery.refresh(self.library.db());
+        self.report(refreshed);
+        if let Some(queue) = &mut self.adding {
+            queue.replaced += 1;
+        }
+        self.next_in_queue();
     }
 
     /// Asks whether to delete a file for good after the trash failed.
@@ -722,7 +773,10 @@ impl App {
         });
         if confirmed {
             let pending = self.confirm_delete.take().expect("pending delete");
-            self.delete(pending.path, Removal::Permanent, pending.from);
+            match pending.from {
+                DeleteFrom::Replacing(existing) => self.replace(existing, Removal::Permanent),
+                from => self.delete(pending.path, Removal::Permanent, from),
+            }
         } else if cancelled || modal.should_close() {
             self.confirm_delete = None;
         }
@@ -887,7 +941,7 @@ impl App {
                     self.viewer.clear();
                 }
             }
-            Outcome::Skip | Outcome::Cancel | Outcome::Delete => {}
+            Outcome::Skip | Outcome::Cancel | Outcome::Delete | Outcome::Replace(_) => {}
         }
         self.editing = None;
     }
@@ -921,6 +975,10 @@ impl App {
             Outcome::Delete => {
                 let path = queue.current.path.clone();
                 self.delete(path, Removal::Trash, DeleteFrom::Adding);
+                return;
+            }
+            Outcome::Replace(existing) => {
+                self.replace(existing, Removal::Trash);
                 return;
             }
             Outcome::Cancel => {

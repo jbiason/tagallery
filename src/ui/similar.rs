@@ -122,16 +122,22 @@ impl SimilarSearch {
             .collect()
     }
 
-    /// The image's own size, once known.
-    pub fn dimensions(&self) -> Option<(u32, u32)> {
+    /// The image's own fingerprint, once known.
+    pub fn print(&self) -> Option<&Fingerprint> {
         match &self.state {
-            State::Ready(found) => Some((found.print.width, found.print.height)),
+            State::Ready(found) => Some(&found.print),
             _ => None,
         }
     }
 
+    /// The image's own size, once known.
+    pub fn dimensions(&self) -> Option<(u32, u32)> {
+        self.print().map(|p| (p.width, p.height))
+    }
+
     /// The add dialog's section: nothing while searching or when there's no
-    /// match, otherwise a warning with the matches.
+    /// match, otherwise a warning with the matches. Returns the match whose
+    /// compare button was clicked.
     pub fn compact_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -139,16 +145,16 @@ impl SimilarSearch {
         fingerprints: &mut Fingerprinter,
         thumbs: &mut ThumbnailCache,
         indexing: bool,
-    ) {
+    ) -> Option<SimilarImage> {
         self.update(db, fingerprints);
         let found = match &self.state {
             State::Ready(found) if !found.rows.is_empty() => found,
             State::Failed(e) => {
                 ui.weak(format!("Couldn't look for similar images: {e}"));
                 ui.separator();
-                return;
+                return None;
             }
-            _ => return,
+            _ => return None,
         };
         let n = found.rows.len();
         ui.colored_label(
@@ -158,15 +164,21 @@ impl SimilarSearch {
         if indexing {
             ui.weak("Still indexing the library; there may be more.");
         }
-        egui::ScrollArea::vertical().id_salt("similar-compact").max_height(170.0).show(ui, |ui| {
-            rows_ui(ui, found, thumbs, 48.0, |_| false);
-        });
+        let action = egui::ScrollArea::vertical()
+            .id_salt("similar-compact")
+            .max_height(170.0)
+            .show(ui, |ui| rows_ui(ui, found, thumbs, 48.0, |_| false, true))
+            .inner;
         ui.separator();
+        match action {
+            Some(RowAction::Compare(i)) => Some(found.rows[i].similar.clone()),
+            _ => None,
+        }
     }
 }
 
 /// Plain-words closeness for a hash distance.
-fn closeness(distance: u32) -> &'static str {
+pub(super) fn closeness(distance: u32) -> &'static str {
     match distance {
         0 => "identical",
         1..=4 => "nearly identical",
@@ -175,7 +187,7 @@ fn closeness(distance: u32) -> &'static str {
 }
 
 /// How `other` compares in size to `this`.
-fn size_note(this: &Fingerprint, other: &Fingerprint) -> &'static str {
+pub(super) fn size_note(this: &Fingerprint, other: &Fingerprint) -> &'static str {
     let pixels = |p: &Fingerprint| u64::from(p.width) * u64::from(p.height);
     match pixels(other).cmp(&pixels(this)) {
         std::cmp::Ordering::Greater => "larger",
@@ -184,21 +196,35 @@ fn size_note(this: &Fingerprint, other: &Fingerprint) -> &'static str {
     }
 }
 
+enum RowAction {
+    /// The row was clicked.
+    Open(ImageId),
+    /// The compare button of this row (by index) was clicked.
+    Compare(usize),
+}
+
 /// The matches, one per row: thumbnail, name, size, closeness and (if
-/// loaded) tags. Rows for which `clickable` holds can be clicked; returns
-/// the clicked one.
+/// loaded) tags. Rows for which `clickable` holds can be clicked; with
+/// `compare`, each row has a button to compare it with the searched image.
 fn rows_ui(
     ui: &mut egui::Ui,
     found: &Found,
     thumbs: &mut ThumbnailCache,
     thumb_side: f32,
     clickable: impl Fn(ImageId) -> bool,
-) -> Option<ImageId> {
+    compare: bool,
+) -> Option<RowAction> {
     let mut clicked = None;
-    for row in &found.rows {
+    for (index, row) in found.rows.iter().enumerate() {
         let print = &row.similar.fingerprint;
         let path = &row.similar.image.path;
         let inner = ui.horizontal(|ui| {
+            if compare {
+                let button = ui.small_button("🔍").on_hover_text("Compare side by side with the image being added");
+                if button.clicked() {
+                    clicked = Some(RowAction::Compare(index));
+                }
+            }
             let (rect, _) = ui.allocate_exact_size(egui::vec2(thumb_side, thumb_side), Sense::hover());
             match thumbs.get(path) {
                 Thumbnail::Ready(texture) => {
@@ -240,7 +266,7 @@ fn rows_ui(
                 ui.painter().rect_stroke(response.rect.expand(2.0), 4.0, stroke, egui::StrokeKind::Outside);
             }
             if response.clicked() {
-                clicked = Some(id);
+                clicked = Some(RowAction::Open(id));
             }
         }
         ui.add_space(4.0);
@@ -304,7 +330,7 @@ impl SimilarDialog {
                 }
                 State::Ready(found) => {
                     egui::ScrollArea::vertical().max_height(max_height).show(ui, |ui| {
-                        if let Some(id) = rows_ui(ui, found, thumbs, 96.0, &in_gallery) {
+                        if let Some(RowAction::Open(id)) = rows_ui(ui, found, thumbs, 96.0, &in_gallery, false) {
                             outcome = Outcome::Open(id);
                         }
                     });
