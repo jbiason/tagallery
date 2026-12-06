@@ -96,6 +96,9 @@ pub struct TagDialog {
     /// Comparing the image with one of the similar ones.
     compare: Option<CompareDialog>,
     focus_requested: bool,
+    /// Height of the similar-images section last frame, to make room for it
+    /// at the bottom of the column.
+    similar_height: f32,
     /// The highlight moved by key this frame (scroll it into view).
     highlight_moved: bool,
 }
@@ -110,6 +113,7 @@ impl TagDialog {
             similar: None,
             compare: None,
             focus_requested: false,
+            similar_height: 0.0,
             highlight_moved: false,
         }
     }
@@ -209,12 +213,8 @@ impl TagDialog {
             ui.weak(format!("{w} × {h}"));
         }
         ui.add_space(8.0);
-        if let Some(search) = &mut self.similar
-            && let Some(existing) = search.compact_ui(ui, db, fingerprints, thumbs, indexing)
-        {
-            self.compare = Some(CompareDialog::new(db, existing, image));
-            // Typing shouldn't reach the tag input behind the comparison.
-            ui.memory_mut(|m| m.surrender_focus(input_id()));
+        if let Some(search) = &mut self.similar {
+            search.update(ui.ctx(), db, fingerprints, indexing);
         }
 
         self.chips(ui);
@@ -252,6 +252,29 @@ impl TagDialog {
                 }
             });
             ui.separator();
+
+            // Similar images, just above the buttons. In this bottom-up
+            // layout the space has to be claimed before drawing, so it's
+            // sized by last frame's height.
+            if let Some(search) = &self.similar
+                && search.has_compact_ui(indexing)
+            {
+                let size = egui::vec2(ui.available_width(), self.similar_height);
+                let section = ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                    search.compact_ui(ui, thumbs, indexing)
+                });
+                let height = section.response.rect.height();
+                if (height - self.similar_height).abs() > 0.5 {
+                    self.similar_height = height;
+                    ui.ctx().request_discard("similar images section resized");
+                }
+                if let Some(existing) = section.inner {
+                    self.compare = Some(CompareDialog::new(db, existing, image));
+                    // Typing shouldn't reach the tag input behind the comparison.
+                    ui.memory_mut(|m| m.surrender_focus(input_id()));
+                }
+                ui.separator();
+            }
 
             // The rest of the column, top-down, for the suggestion list.
             ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {

@@ -68,6 +68,10 @@ enum State {
     Failed(String),
 }
 
+/// Most height the add dialog's list of similar images takes before it
+/// scrolls.
+const COMPACT_LIST_HEIGHT: f32 = 170.0;
+
 /// While the library is being indexed, searches are repeated this often
 /// (in seconds) to pick up newly indexed images.
 const RESEARCH_SECONDS: f64 = 1.0;
@@ -92,7 +96,7 @@ impl SimilarSearch {
 
     /// Runs the search once the fingerprint is known, and again while the
     /// library is being indexed and once it's done. Call every frame.
-    fn update(&mut self, ctx: &egui::Context, db: &Database, fingerprints: &mut Fingerprinter, indexing: bool) {
+    pub fn update(&mut self, ctx: &egui::Context, db: &Database, fingerprints: &mut Fingerprinter, indexing: bool) {
         if let State::Ready(found) = &self.state {
             if !self.while_indexing {
                 return;
@@ -166,29 +170,29 @@ impl SimilarSearch {
         self.print().map(|p| (p.width, p.height))
     }
 
-    /// The add dialog's section: nothing while searching or when there's no
-    /// match (except a note while the library is being indexed), otherwise a
-    /// warning with the matches. Returns the match whose compare button was
-    /// clicked.
-    pub fn compact_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        db: &Database,
-        fingerprints: &mut Fingerprinter,
-        thumbs: &mut ThumbnailCache,
-        indexing: bool,
-    ) -> Option<SimilarImage> {
-        self.update(ui.ctx(), db, fingerprints, indexing);
+    /// Whether [`SimilarSearch::compact_ui`] shows anything (after
+    /// [`SimilarSearch::update`]).
+    pub fn has_compact_ui(&self, indexing: bool) -> bool {
+        match &self.state {
+            State::Waiting => false,
+            State::Ready(found) => indexing || !found.rows.is_empty(),
+            State::Failed(_) => true,
+        }
+    }
+
+    /// The add dialog's section (call [`SimilarSearch::update`] first):
+    /// nothing while searching or when there's no match (except a note while
+    /// the library is being indexed), otherwise a warning with the matches.
+    /// Returns the match whose compare button was clicked.
+    pub fn compact_ui(&self, ui: &mut egui::Ui, thumbs: &mut ThumbnailCache, indexing: bool) -> Option<SimilarImage> {
         let found = match &self.state {
             State::Ready(found) if !found.rows.is_empty() => found,
             State::Ready(_) if indexing => {
                 ui.weak("Still indexing the library; similar images may show up here.");
-                ui.separator();
                 return None;
             }
             State::Failed(e) => {
                 ui.weak(format!("Couldn't look for similar images: {e}"));
-                ui.separator();
                 return None;
             }
             _ => return None,
@@ -203,10 +207,12 @@ impl SimilarSearch {
         }
         let action = egui::ScrollArea::vertical()
             .id_salt("similar-compact")
-            .max_height(170.0)
+            .max_height(COMPACT_LIST_HEIGHT)
+            // Not limited by the space left: the add dialog sizes the space
+            // from this section's height (see `TagDialog::side`).
+            .min_scrolled_height(COMPACT_LIST_HEIGHT)
             .show(ui, |ui| rows_ui(ui, found, thumbs, 48.0, |_| false, true))
             .inner;
-        ui.separator();
         match action {
             Some(RowAction::Compare(i)) => Some(found.rows[i].similar.clone()),
             _ => None,
@@ -255,13 +261,8 @@ fn rows_ui(
     for (index, row) in found.rows.iter().enumerate() {
         let print = &row.similar.fingerprint;
         let path = &row.similar.image.path;
+        let button_side = ui.spacing().interact_size.y;
         let inner = ui.horizontal(|ui| {
-            if compare {
-                let button = ui.small_button("🔍").on_hover_text("Compare side by side with the image being added");
-                if button.clicked() {
-                    clicked = Some(RowAction::Compare(index));
-                }
-            }
             let (rect, _) = ui.allocate_exact_size(egui::vec2(thumb_side, thumb_side), Sense::hover());
             match thumbs.get(path) {
                 Thumbnail::Ready(texture) => {
@@ -279,6 +280,10 @@ fn rows_ui(
                 }
             }
             ui.vertical(|ui| {
+                if compare {
+                    // Room for the button on the right.
+                    ui.set_max_width(ui.available_width() - button_side - ui.spacing().item_spacing.x);
+                }
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
                 ui.label(format!(
@@ -292,6 +297,15 @@ fn rows_ui(
                     ui.add(egui::Label::new(RichText::new(row.tags.join(", ")).weak()).wrap());
                 }
             });
+            if compare {
+                // At the right edge, centred on the row.
+                let center = egui::pos2(ui.max_rect().right() - button_side / 2.0, ui.min_rect().center().y);
+                let place = egui::Rect::from_center_size(center, egui::vec2(button_side, button_side));
+                let button = ui.put(place, egui::Button::new("🔍"));
+                if button.on_hover_text("Compare side by side with the image being added").clicked() {
+                    clicked = Some(RowAction::Compare(index));
+                }
+            }
         });
         let id = row.similar.image.id;
         let mut response = inner.response.on_hover_text(path.display().to_string());
