@@ -604,9 +604,9 @@ impl App {
         self.viewer.focus(ui.ctx(), &path, &neighbours);
 
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-            let shown = self.viewer.show(ui, &path, &mut self.thumbs);
+            self.viewer.show(ui, &path, &mut self.thumbs);
             let bar_visible = self.overlay(ui, index);
-            self.tag_strip(ui, index, shown.unwrap_or(ui.max_rect()), bar_visible);
+            self.tag_strip(ui, index, bar_visible);
         });
 
         if !self.dialog_open() {
@@ -843,10 +843,11 @@ impl App {
         true
     }
 
-    /// The open image's tags, left to right along the bottom of `area` (the
-    /// image itself), with a drop shadow so they stay readable on light
+    /// The open image's tags, left to right from the window's bottom-left
+    /// corner (so they sit in the margin beside or below the image when
+    /// there is one), with a drop shadow so they stay readable on light
     /// pictures. Lifted above the info bar while that is visible.
-    fn tag_strip(&mut self, ui: &mut egui::Ui, index: usize, area: egui::Rect, bar_visible: bool) {
+    fn tag_strip(&mut self, ui: &mut egui::Ui, index: usize, bar_visible: bool) {
         const MARGIN: f32 = 12.0;
         /// Gap between the tags and the bottom edge (or the info bar).
         const BOTTOM_MARGIN: f32 = 6.0;
@@ -858,14 +859,14 @@ impl App {
         let text = tags.join("   ");
 
         let view = ui.max_rect();
-        let mut bottom = area.bottom().min(view.bottom()) - BOTTOM_MARGIN;
+        let mut bottom = view.bottom() - BOTTOM_MARGIN;
         if bar_visible {
-            bottom = bottom.min(view.bottom() - overlay_bar_height(ui) - BOTTOM_MARGIN);
+            bottom -= overlay_bar_height(ui);
         }
         let painter = ui.painter();
-        let wrap = (area.width() - 2.0 * MARGIN).max(100.0);
+        let wrap = (view.width() - 2.0 * MARGIN).max(100.0);
         let galley = painter.layout(text, fonts::scaled(ui, 15.0), egui::Color32::WHITE, wrap);
-        let pos = egui::pos2(area.left().max(view.left()) + MARGIN, bottom - galley.size().y);
+        let pos = egui::pos2(view.left() + MARGIN, bottom - galley.size().y);
         for (offset, alpha) in [(2.0, 90), (1.0, 220)] {
             painter.galley_with_override_text_color(
                 pos + egui::vec2(offset, offset),
