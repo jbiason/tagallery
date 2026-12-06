@@ -121,20 +121,12 @@ tagallery
 # Use a specific library instead; a directory means <dir>/tagallery.db
 tagallery --db-path ~/Pictures
 TAGALLERY_DB=~/Pictures tagallery
-
-# Find images not in the library yet and ask for their tags
-# (the folder must be inside the library folder, here ~/Pictures)
-tagallery --db-path ~/Pictures scan ~/Pictures/holiday
-tagallery --db-path ~/Pictures scan -r ~/Pictures   # include subdirectories
-
-# Without a window: add only images whose .tag file lists tags,
-# and print the ones that were skipped
-tagallery --db-path ~/Pictures scan -r --no-gui ~/Pictures
 ```
 
-Images can also be added from inside the app: **Add images…** in the
-sidebar picks files, and **Add folder…** works like `scan`, asking whether
-to include subfolders.
+Images are added from inside the app: **Add images…** in the sidebar picks
+files, and **Add folder…** finds the images in a folder that aren't in the
+library yet, asking whether to include subfolders. Either way, each image's
+tags are asked for in turn.
 
 ### Vaults
 
@@ -153,8 +145,6 @@ their database, `tagallery.db`. The list lives in
   switches to it.
 
 `--db-path` (or `TAGALLERY_DB`) skips all of this and opens that library.
-`scan --no-gui` needs to know which library to use, so with several vaults
-(or none yet) it asks for `--db-path`.
 
 ### The library folder
 
@@ -165,9 +155,10 @@ sync the whole folder (database and images together) and the library keeps
 working.
 
 Symbolic links are followed before checking: a link inside the library
-folder that leads outside it counts as outside, and scans skip it. A link
-leading to an image inside the folder is added under the image's real
-path, so it isn't added twice. Linked folders are never scanned into.
+folder that leads outside it counts as outside, and **Add folder…** skips
+it. A link leading to an image inside the folder is added under the
+image's real path, so it isn't added twice. Linked folders are never
+looked into.
 
 Libraries created before this rule keep working: paths inside the library
 folder are converted the first time the library is opened, and images
@@ -192,15 +183,13 @@ holiday
 
 Blank lines and spaces around tags are ignored, and repeated tags are
 dropped (case doesn't matter). When the image is imported, these tags come
-pre-filled in the tag dialog, ready to accept or change. With
-`scan --no-gui`, images that have tags this way are added without asking,
-and the rest are listed so you can deal with them later. Since the tag
+pre-filled in the tag dialog, ready to accept or change. Since the tag
 files are plain text, a script can generate them from wherever your tags
 already live.
 
 Tagallery keeps the files up to date when you edit tags in the app, so
-they also work as a backup. Delete the database, scan again, and every
-image comes back with its tags.
+they also work as a backup. Delete the database, add the folder again, and
+every image comes back with its tags filled in.
 
 ### Keys
 

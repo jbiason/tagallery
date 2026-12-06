@@ -21,8 +21,6 @@ pub struct Root {
     ctx: egui::Context,
     vaults: Vaults,
     app: Option<App>,
-    /// Folder to scan (`tagallery scan`), started once a library is open.
-    scan: Option<(PathBuf, bool)>,
     /// Pending native folder dialog for a new vault.
     picker: Option<Receiver<Option<PathBuf>>>,
     /// Shown on the selection screen.
@@ -36,11 +34,10 @@ impl Root {
         cc: &eframe::CreationContext<'_>,
         vaults: Vaults,
         opened: Option<(Library, PathBuf)>,
-        scan: Option<(PathBuf, bool)>,
     ) -> anyhow::Result<Self> {
         let ctx = cc.egui_ctx.clone();
         fonts::install_system_fonts(&ctx);
-        let mut root = Self { ctx, vaults, app: None, scan, picker: None, error: None };
+        let mut root = Self { ctx, vaults, app: None, picker: None, error: None };
         if let Some((library, db_path)) = opened {
             root.start(db_path, library)?;
         }
@@ -48,11 +45,7 @@ impl Root {
     }
 
     fn start(&mut self, db_path: PathBuf, library: Library) -> anyhow::Result<()> {
-        let mut app = App::new(&self.ctx, db_path, library)?;
-        if let Some((folder, recursive)) = self.scan.take() {
-            app.start_scan(folder, recursive);
-        }
-        self.app = Some(app);
+        self.app = Some(App::new(&self.ctx, db_path, library)?);
         Ok(())
     }
 
