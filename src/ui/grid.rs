@@ -20,8 +20,8 @@ pub struct View {
     pub highlight: Option<usize>,
     /// Scroll so `highlight` is centred.
     pub reveal: bool,
-    /// Handle the keys: arrows move the highlight, Enter/Space open it, and
-    /// Page Up/Down, Home/End scroll.
+    /// Handle the keys: arrows and Home/End move the highlight, Enter/Space
+    /// open it, and Page Up/Down scroll.
     pub keys: bool,
 }
 
@@ -80,7 +80,7 @@ pub fn show(
         let row_top = (index / columns) as f32 * row_height;
         area = area.vertical_scroll_offset((row_top - (viewport - cell) / 2.0).max(0.0));
     }
-    let delta = if view.keys { scroll_keys(ui, row_height, viewport, rows) } else { 0.0 };
+    let delta = if view.keys { scroll_keys(ui, row_height, viewport) } else { 0.0 };
     let shown = area.show_rows(ui, cell, rows, |ui, visible| {
         if delta != 0.0 {
             ui.scroll_with_delta(vec2(0.0, delta));
@@ -109,7 +109,8 @@ enum Selection {
 }
 
 /// Arrow keys move the highlight (starting from the first image in view
-/// when there is none); Enter and Space open it.
+/// when there is none); Home and End move it to the first and last image;
+/// Enter and Space open it.
 fn selection_keys(
     ui: &egui::Ui,
     highlight: Option<usize>,
@@ -144,6 +145,13 @@ fn selection_keys(
         } else {
             None
         };
+        // Home and End go to the first and last image, highlight or not.
+        if pressed(Key::Home) {
+            return Selection::Move(0);
+        }
+        if pressed(Key::End) {
+            return Selection::Move(count - 1);
+        }
         if let Some(step) = step {
             return Selection::Move(match highlight {
                 Some(index) => step(index, columns, count),
@@ -159,27 +167,17 @@ fn selection_keys(
 
 /// Scroll amount for the pressed scrolling key, in `scroll_with_delta` terms
 /// (negative moves the content up, i.e. scrolls down).
-fn scroll_keys(ui: &egui::Ui, row: f32, viewport: f32, rows: usize) -> f32 {
-    // While a text box has focus (the sidebar search keeps it after adding a
-    // tag), Home/End move its cursor (and so do the arrows, which is why the
-    // selection keys are skipped then). A single-line box has no use for
-    // Page Up/Down, so those always scroll the grid.
-    let typing = ui.ctx().text_edit_focused();
+fn scroll_keys(ui: &egui::Ui, row: f32, viewport: f32) -> f32 {
+    // A single-line text box (the sidebar search) has no use for Page
+    // Up/Down, so these scroll the grid even while it has focus.
     // A page is every fully visible row, so nothing is skipped.
     let page = ((viewport + GAP) / row).floor().max(1.0) * row;
-    let everything = rows as f32 * row;
     ui.input_mut(|i| {
         let mut pressed = |key| i.consume_key(Modifiers::NONE, key);
         if pressed(Key::PageDown) {
             -page
         } else if pressed(Key::PageUp) {
             page
-        } else if typing {
-            0.0
-        } else if pressed(Key::End) {
-            -everything
-        } else if pressed(Key::Home) {
-            everything
         } else {
             0.0
         }

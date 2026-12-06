@@ -214,7 +214,7 @@ image comes back with its tags.
 | Page Up / Page Down | Scroll by a screenful of rows |
 | ← → ↑ ↓  | Move the highlight between images (outside the search box) |
 | Enter / Space | Open the highlighted image in full view (outside the search box) |
-| Home / End | Jump to the top / bottom (outside the search box) |
+| Home / End | Highlight the first / last image (outside the search box) |
 
 **Sidebar**
 
