@@ -65,12 +65,16 @@ pub fn create(image: &Path) -> Result<()> {
 /// Decodes `image` and scales it so its longest side is at most
 /// [`THUMBNAIL_SIZE`] (smaller images are left as they are).
 pub fn generate(image: &Path) -> Result<DynamicImage> {
-    let img = decode(image)?;
-    Ok(if img.width().max(img.height()) > THUMBNAIL_SIZE {
+    Ok(shrink(decode(image)?))
+}
+
+/// Scales `img` so its longest side is at most [`THUMBNAIL_SIZE`].
+pub fn shrink(img: DynamicImage) -> DynamicImage {
+    if img.width().max(img.height()) > THUMBNAIL_SIZE {
         img.thumbnail(THUMBNAIL_SIZE, THUMBNAIL_SIZE)
     } else {
         img
-    })
+    }
 }
 
 fn decode(path: &Path) -> Result<DynamicImage> {

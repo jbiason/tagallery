@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 
-use crate::similar::{self, Fingerprint};
+use crate::similar::Fingerprint;
 use crate::{Error, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -36,7 +36,7 @@ pub struct Tag {
 pub struct SimilarImage {
     pub image: Image,
     pub fingerprint: Fingerprint,
-    /// Bits differing from the searched hash (0: looks identical).
+    /// Bits differing from the searched fingerprint (0: looks identical).
     pub distance: u32,
 }
 
@@ -47,7 +47,7 @@ pub struct TagCount {
     pub count: u64,
 }
 
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 /// The schema as of version 3; [`migrate`] brings it up to date.
 const SCHEMA: &str = "
@@ -214,8 +214,8 @@ impl Database {
     /// Stores an image's fingerprint (see [`crate::similar`]).
     pub fn set_fingerprint(&self, image: ImageId, print: &Fingerprint) -> Result<()> {
         self.conn.execute(
-            "UPDATE images SET hash = ?2, width = ?3, height = ?4 WHERE id = ?1",
-            params![image.0, print.hash as i64, print.width, print.height],
+            "UPDATE images SET hashes = ?2, width = ?3, height = ?4 WHERE id = ?1",
+            params![image.0, print.hashes_to_bytes(), print.width, print.height],
         )?;
         Ok(())
     }
@@ -224,7 +224,7 @@ impl Database {
         Ok(self
             .conn
             .query_row(
-                "SELECT hash, width, height FROM images WHERE id = ?1 AND hash IS NOT NULL",
+                "SELECT hashes, width, height FROM images WHERE id = ?1 AND hashes IS NOT NULL",
                 [image.0],
                 row_to_fingerprint,
             )
@@ -233,32 +233,36 @@ impl Database {
 
     /// Images whose fingerprint hasn't been computed yet, oldest first.
     pub fn images_without_fingerprint(&self) -> Result<Vec<Image>> {
-        let mut stmt = self.conn.prepare("SELECT id, path FROM images WHERE hash IS NULL ORDER BY id")?;
+        let mut stmt = self.conn.prepare("SELECT id, path FROM images WHERE hashes IS NULL ORDER BY id")?;
         Ok(stmt.query_map([], |r| self.row_to_image(r))?.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Images whose hash is at most `max_distance` bits from `hash`, closest
-    /// first, leaving out `exclude` (the image being compared, if it's in
-    /// the library). Images without a fingerprint aren't considered.
+    /// Images at most `max_distance` bits from `print` (see
+    /// [`Fingerprint::distance`]), closest first, leaving out `exclude` (the
+    /// image being compared, if it's in the library). Images without a
+    /// fingerprint aren't considered.
     pub fn similar_images(
         &self,
-        hash: u64,
+        print: &Fingerprint,
         max_distance: u32,
         exclude: Option<ImageId>,
     ) -> Result<Vec<SimilarImage>> {
         let mut stmt =
-            self.conn.prepare("SELECT id, path, hash, width, height FROM images WHERE hash IS NOT NULL")?;
+            self.conn.prepare("SELECT id, path, hashes, width, height FROM images WHERE hashes IS NOT NULL")?;
         let mut found = Vec::new();
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             let id = ImageId(row.get(0)?);
-            let other = row.get::<_, i64>(2)? as u64;
-            let distance = similar::distance(hash, other);
-            if distance > max_distance || Some(id) == exclude {
+            if Some(id) == exclude {
+                continue;
+            }
+            let hashes = Fingerprint::hashes_from_bytes(&row.get::<_, Vec<u8>>(2)?);
+            let fingerprint = Fingerprint { hashes, width: row.get(3)?, height: row.get(4)? };
+            let distance = print.distance(&fingerprint);
+            if distance > max_distance {
                 continue;
             }
             let image = Image { id, path: self.resolve_stored(row.get(1)?) };
-            let fingerprint = Fingerprint { hash: other, width: row.get(3)?, height: row.get(4)? };
             found.push(SimilarImage { image, fingerprint, distance });
         }
         found.sort_by_key(|s| (s.distance, s.image.id));
@@ -404,6 +408,13 @@ fn migrate(conn: &Connection, from: i64, root: Option<&Path>) -> Result<()> {
              ALTER TABLE images ADD COLUMN height INTEGER;",
         )?;
     }
+    if from < 5 {
+        // A different hash (see `similar`): all are computed again.
+        conn.execute_batch(
+            "ALTER TABLE images DROP COLUMN hash;
+             ALTER TABLE images ADD COLUMN hashes BLOB;",
+        )?;
+    }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     Ok(())
 }
@@ -543,7 +554,8 @@ fn row_to_tag(r: &rusqlite::Row) -> rusqlite::Result<Tag> {
 }
 
 fn row_to_fingerprint(r: &rusqlite::Row) -> rusqlite::Result<Fingerprint> {
-    Ok(Fingerprint { hash: r.get::<_, i64>(0)? as u64, width: r.get(1)?, height: r.get(2)? })
+    let hashes = Fingerprint::hashes_from_bytes(&r.get::<_, Vec<u8>>(0)?);
+    Ok(Fingerprint { hashes, width: r.get(1)?, height: r.get(2)? })
 }
 
 fn row_to_tag_count(r: &rusqlite::Row) -> rusqlite::Result<TagCount> {
@@ -756,7 +768,7 @@ mod tests {
     fn similar_images_are_found_by_hash_distance() {
         let mut db = db();
         let ids: Vec<ImageId> = db.images_with_tags(&[]).unwrap().iter().map(|i| i.id).collect();
-        let print = |hash| Fingerprint { hash, width: 10, height: 20 };
+        let print = |hash| Fingerprint { hashes: vec![hash], width: 10, height: 20 };
         db.set_fingerprint(ids[0], &print(0)).unwrap();
         db.set_fingerprint(ids[1], &print(0b111)).unwrap();
         db.set_fingerprint(ids[2], &print(u64::MAX)).unwrap();
@@ -765,10 +777,11 @@ mod tests {
         assert_eq!(db.fingerprint(ids[3]).unwrap(), None);
         assert_eq!(db.images_without_fingerprint().unwrap().iter().map(|i| i.id).collect::<Vec<_>>(), [ids[3]]);
 
-        let found = db.similar_images(0b1, 10, None).unwrap();
+        let two = Fingerprint { hashes: vec![0xffff_ffff, 0b1], width: 1, height: 1 };
+        let found = db.similar_images(&two, 10, None).unwrap();
         let found: Vec<_> = found.iter().map(|s| (s.image.id, s.distance)).collect();
         assert_eq!(found, [(ids[0], 1), (ids[1], 2)]);
-        let found = db.similar_images(0, 10, Some(ids[0])).unwrap();
+        let found = db.similar_images(&print(0), 10, Some(ids[0])).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].fingerprint, print(0b111));
 
@@ -778,19 +791,35 @@ mod tests {
     }
 
     #[test]
-    fn migration_adds_fingerprint_columns() {
+    fn migration_adds_fingerprint_columns_and_drops_old_hashes() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("old.db");
         {
             let conn = Connection::open(&file).unwrap();
             conn.execute_batch(SCHEMA).unwrap();
             conn.pragma_update(None, "user_version", 3).unwrap();
-            conn.execute("INSERT INTO images (id, path) VALUES (1, 'a.jpg')", []).unwrap();
+            conn.execute("INSERT INTO images (id, path) VALUES (1, 'a.jpg'), (2, 'b.jpg')", []).unwrap();
+        }
+        {
+            let db = Database::open(&file).unwrap();
+            assert_eq!(db.images_without_fingerprint().unwrap().len(), 2);
+            let print = Fingerprint { hashes: vec![u64::MAX, 3], width: 1, height: 2 };
+            db.set_fingerprint(ImageId(1), &print).unwrap();
+            assert_eq!(db.fingerprint(ImageId(1)).unwrap(), Some(print));
+        }
+        // From schema 4, fingerprints made by the old hash are dropped.
+        {
+            let conn = Connection::open(&file).unwrap();
+            conn.execute_batch(
+                "ALTER TABLE images DROP COLUMN hashes;
+                 ALTER TABLE images ADD COLUMN hash INTEGER;
+                 UPDATE images SET hash = 7, width = 1, height = 1;",
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 4).unwrap();
         }
         let db = Database::open(&file).unwrap();
-        assert_eq!(db.images_without_fingerprint().unwrap().len(), 1);
-        db.set_fingerprint(ImageId(1), &Fingerprint { hash: u64::MAX, width: 1, height: 2 }).unwrap();
-        assert_eq!(db.fingerprint(ImageId(1)).unwrap().unwrap().hash, u64::MAX);
+        assert_eq!(db.images_without_fingerprint().unwrap().len(), 2);
     }
 
     #[test]

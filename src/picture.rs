@@ -11,7 +11,7 @@ use std::time::Duration;
 use image::codecs::gif::GifDecoder;
 use image::codecs::webp::WebPDecoder;
 use image::imageops::FilterType;
-use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, RgbaImage};
+use image::{AnimationDecoder, DynamicImage, Frames, ImageDecoder, ImageFormat, RgbaImage};
 
 use crate::Result;
 
@@ -51,6 +51,20 @@ pub fn load(path: &Path, max_side: u32) -> Result<Picture> {
         vec![Frame { image: decode_oriented(path)?.into_rgba8(), delay: Duration::ZERO }]
     };
     Ok(Picture { frames: frames.into_iter().map(|f| fit(f, max_side)).collect() })
+}
+
+/// The frames of a GIF or animated WebP, decoded one at a time as they're
+/// read; `None` for other images.
+pub fn frames(path: &Path) -> Result<Option<Frames<'static>>> {
+    let reader = image::ImageReader::open(path)?.with_guessed_format()?;
+    Ok(match reader.format() {
+        Some(ImageFormat::Gif) => Some(GifDecoder::new(BufReader::new(File::open(path)?))?.into_frames()),
+        Some(ImageFormat::WebP) => {
+            let decoder = WebPDecoder::new(BufReader::new(File::open(path)?))?;
+            decoder.has_animation().then(|| decoder.into_frames())
+        }
+        _ => None,
+    })
 }
 
 /// Decodes a still image with its EXIF orientation applied.

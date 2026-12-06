@@ -22,12 +22,13 @@ rather than by digging through folders.
   (names starting with the text come first). Anything else becomes a new tag
   through the "Create" entry at the top of the list.
 - **Similar images.** Adding an image warns when the library already has
-  one that looks alike (resized, re-encoded or slightly edited), with its
-  size. The 🔍 button next to a match shows both side by side, to keep the
+  one that looks alike (resized, re-encoded, slightly edited or cropped a
+  little differently; for animations, any of several frames across the clip
+  counts), with its size. The 🔍 button next to a match shows both side by side, to keep the
   library's image (the new one goes to the trash) or replace it with the new
   one, which takes over its tags. In full view, S lists the images similar to the open one, with their
-  sizes and tags. Libraries from older versions are indexed in the
-  background the first time they're opened.
+  sizes and tags. Libraries from older versions are indexed (again, for
+  libraries from 1.2) in the background the first time they're opened.
 - **Delete.** Del deletes the image open in full view, or the one being
   added. The file and its tag file go to the desktop's trash; if the trash
   isn't available, Tagallery asks before deleting them for good.

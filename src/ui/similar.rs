@@ -99,17 +99,17 @@ impl SimilarSearch {
                     self.state = State::Failed(e.clone());
                     return;
                 }
-                Some(Ok(print)) => *print,
+                Some(Ok(print)) => print.clone(),
             },
         };
-        self.state = match self.search(db, print) {
+        self.state = match self.search(db, &print) {
             Ok(rows) => State::Ready(Found { print, rows }),
             Err(e) => State::Failed(e.to_string()),
         };
     }
 
-    fn search(&self, db: &Database, print: Fingerprint) -> tagallery::Result<Vec<Row>> {
-        db.similar_images(print.hash, similar::MAX_DISTANCE, self.exclude)?
+    fn search(&self, db: &Database, print: &Fingerprint) -> tagallery::Result<Vec<Row>> {
+        db.similar_images(print, similar::MAX_DISTANCE, self.exclude)?
             .into_iter()
             .map(|similar| {
                 let tags = if self.with_tags {
