@@ -62,6 +62,11 @@ pub fn create(image: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Writes `thumb` (as made by [`generate`]) as `image`'s `.tmb_` file.
+pub fn save(thumb: &DynamicImage, image: &Path) -> Result<()> {
+    write(thumb, &thumbnail_path(image), image)
+}
+
 /// Decodes `image` and scales it so its longest side is at most
 /// [`THUMBNAIL_SIZE`] (smaller images are left as they are).
 pub fn generate(image: &Path) -> Result<DynamicImage> {

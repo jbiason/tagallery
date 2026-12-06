@@ -726,7 +726,8 @@ impl App {
         let Some(queue) = &self.adding else { return };
         let incoming = queue.current.path.clone();
         let old = self.library.db().image(existing).ok().flatten().map(|i| i.path);
-        let result = self.library.replace(existing, &incoming, how);
+        let prepared = self.fingerprints.take_prepared(&incoming);
+        let result = self.library.replace(existing, &incoming, how, prepared);
         if let Err(tagallery::Error::Trash { path, reason }) = result {
             self.confirm_delete = Some(PendingDelete { path, reason, from: DeleteFrom::Replacing(existing) });
             return;
@@ -965,6 +966,10 @@ impl App {
         }
         let Some(mut queue) = self.adding.take() else { return };
         let next = queue.rest.front().map(|c| c.path.clone());
+        // Decoding is done in the background while the tags are chosen, so
+        // saving only has to write the results.
+        let upcoming: Vec<&Path> = [Some(queue.current.path.as_path()), next.as_deref()].into_iter().flatten().collect();
+        self.fingerprints.prepare(&upcoming);
         let shown = queue.dialog.show(ctx, &queue.current.path, false, next.as_deref(), self.env());
         self.adding = Some(queue);
         let Some(queue) = &mut self.adding else { return };
@@ -974,7 +979,8 @@ impl App {
                 let path = queue.current.path.clone();
                 let tags = queue.dialog.editor.tags().to_vec();
                 let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
-                let result = self.library.add_image(&path, &tags);
+                let prepared = self.fingerprints.take_prepared(&path);
+                let result = self.library.add_prepared(&path, &tags, prepared);
                 if self.report(result).is_none() {
                     return; // keep the dialog open so the error can be read
                 }

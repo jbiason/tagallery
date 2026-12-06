@@ -61,10 +61,22 @@ impl Fingerprint {
 /// if it's fresh, otherwise one generated in memory (nothing is written);
 /// animations are decoded frame by frame.
 pub fn fingerprint(path: &Path) -> Result<Fingerprint> {
+    build(path, || Ok(hash(&thumbs::load_or_generate(path)?)))
+}
+
+/// Like [`fingerprint`], with `path`'s thumbnail already at hand (as made
+/// by [`thumbs::generate`]), so a still image isn't decoded again.
+pub fn fingerprint_with_thumbnail(path: &Path, thumbnail: &DynamicImage) -> Result<Fingerprint> {
+    build(path, || Ok(hash(thumbnail)))
+}
+
+/// Animations get one hash per sampled frame; anything else the hash of
+/// its thumbnail, from `still`.
+fn build(path: &Path, still: impl FnOnce() -> Result<u64>) -> Result<Fingerprint> {
     let (width, height) = dimensions(path)?;
     let mut hashes = animation_hashes(path)?;
     if hashes.len() < 2 {
-        hashes = vec![hash(&thumbs::load_or_generate(path)?)];
+        hashes = vec![still()?];
     }
     Ok(Fingerprint { hashes, width, height })
 }
@@ -131,6 +143,15 @@ mod tests {
     use image::{Rgb, RgbImage};
 
     use super::*;
+
+    #[test]
+    fn a_given_thumbnail_gives_the_same_fingerprint() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("still.png");
+        RgbImage::from_fn(640, 480, |x, y| Rgb([(x % 256) as u8, (y % 256) as u8, 90])).save(&path).unwrap();
+        let thumbnail = thumbs::generate(&path).unwrap();
+        assert_eq!(fingerprint_with_thumbnail(&path, &thumbnail).unwrap(), fingerprint(&path).unwrap());
+    }
 
     /// A horizontal gradient with a dark square, at any size.
     fn picture(width: u32, height: u32) -> RgbImage {

@@ -10,7 +10,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use image::DynamicImage;
+
 use crate::db::{Database, Image, ImageId, Tag, TagId};
+use crate::similar::Fingerprint;
 use crate::{Error, Result, similar, tagfile, thumbs};
 
 /// File extensions recognised as images (lowercase).
@@ -23,6 +26,17 @@ pub struct ScanCandidate {
     pub path: PathBuf,
     /// Tags from the image's `.tag` file, if it has one.
     pub tags: Option<Vec<String>>,
+}
+
+/// Work for adding an image done ahead of time, e.g. in the background
+/// while its tags are being chosen, so adding it doesn't have to decode it
+/// again. Whatever is missing is computed when the image is added.
+#[derive(Debug, Clone, Default)]
+pub struct Prepared {
+    /// From [`similar::fingerprint_with_thumbnail`].
+    pub fingerprint: Option<Fingerprint>,
+    /// From [`thumbs::generate`]; written as the `.tmb_` file.
+    pub thumbnail: Option<DynamicImage>,
 }
 
 /// How [`Library::delete`] gets rid of a file.
@@ -93,17 +107,31 @@ impl Library {
     /// file and creates its thumbnail. Fails with [`Error::OutsideLibrary`]
     /// for images outside the root.
     pub fn add_image(&mut self, path: &Path, tags: &[&str]) -> Result<ImageId> {
+        self.add_prepared(path, tags, Prepared::default())
+    }
+
+    /// [`Library::add_image`], using the thumbnail and fingerprint in
+    /// `prepared` instead of computing them.
+    pub fn add_prepared(&mut self, path: &Path, tags: &[&str], prepared: Prepared) -> Result<ImageId> {
         let path = self.resolve(path)?;
         if !path.is_file() {
             return Err(Error::NotAFile(path));
         }
         let id = self.db.add_image(&path, tags)?;
         self.sync_tag_file(&Image { id, path: path.clone() });
-        if let Err(e) = thumbs::create(&path) {
+        let thumbnail = match &prepared.thumbnail {
+            Some(thumb) => thumbs::save(thumb, &path),
+            None => thumbs::create(&path),
+        };
+        if let Err(e) = thumbnail {
             self.warn(&thumbs::thumbnail_path(&path), e);
         }
         // After the thumbnail, which it is computed from.
-        if let Err(e) = similar::fingerprint(&path).and_then(|print| self.db.set_fingerprint(id, &print)) {
+        let print = match prepared.fingerprint {
+            Some(print) => Ok(print),
+            None => similar::fingerprint(&path),
+        };
+        if let Err(e) = print.and_then(|print| self.db.set_fingerprint(id, &print)) {
             self.warn(&path, e);
         }
         Ok(id)
@@ -151,8 +179,9 @@ impl Library {
     /// to be added): `existing` is deleted as with [`Library::delete`], and
     /// `incoming` is added with the tags `existing` had. If `existing`
     /// can't be removed, nothing changes (with [`Removal::Trash`] the error
-    /// is then [`Error::Trash`]).
-    pub fn replace(&mut self, existing: ImageId, incoming: &Path, how: Removal) -> Result<ImageId> {
+    /// is then [`Error::Trash`]). `prepared` is as for
+    /// [`Library::add_prepared`].
+    pub fn replace(&mut self, existing: ImageId, incoming: &Path, how: Removal, prepared: Prepared) -> Result<ImageId> {
         let image = self.db.image(existing)?.ok_or(Error::UnknownImage(existing))?;
         let incoming = self.resolve(incoming)?;
         if !incoming.is_file() {
@@ -164,7 +193,7 @@ impl Library {
         let tags: Vec<String> = self.db.tags_of(existing)?.into_iter().map(|t| t.name).collect();
         self.delete(&image.path, how)?;
         let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
-        self.add_image(&incoming, &tags)
+        self.add_prepared(&incoming, &tags, prepared)
     }
 
     /// Replaces the tags of an image and updates its `.tag` file.
@@ -384,7 +413,7 @@ mod tests {
         let mut lib = library(&root);
         let old_id = lib.add_image(&old, &["cat", "cute"]).unwrap();
 
-        let new_id = lib.replace(old_id, &new, Removal::Permanent).unwrap();
+        let new_id = lib.replace(old_id, &new, Removal::Permanent, Prepared::default()).unwrap();
         assert!(!old.exists());
         assert!(!tagfile::tag_file_path(&old).exists());
         assert!(!thumbs::thumbnail_path(&old).exists());
@@ -397,11 +426,11 @@ mod tests {
         assert!(lib.take_warnings().is_empty());
 
         // Nothing happens for a missing file or the image itself.
-        assert!(matches!(lib.replace(new_id, &root.join("gone.png"), Removal::Permanent), Err(Error::NotAFile(_))));
-        assert!(matches!(lib.replace(new_id, &new, Removal::Permanent), Err(Error::SameImage(_))));
+        assert!(matches!(lib.replace(new_id, &root.join("gone.png"), Removal::Permanent, Prepared::default()), Err(Error::NotAFile(_))));
+        assert!(matches!(lib.replace(new_id, &new, Removal::Permanent, Prepared::default()), Err(Error::SameImage(_))));
         assert!(new.exists() && lib.db().image(new_id).unwrap().is_some());
         let other = image_file(&root, "other.png");
-        assert!(matches!(lib.replace(ImageId(9999), &other, Removal::Permanent), Err(Error::UnknownImage(_))));
+        assert!(matches!(lib.replace(ImageId(9999), &other, Removal::Permanent, Prepared::default()), Err(Error::UnknownImage(_))));
     }
 
     #[test]
@@ -409,6 +438,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut lib = library(dir.path());
         assert!(matches!(lib.add_image(&dir.path().join("nope.png"), &[]), Err(Error::NotAFile(_))));
+    }
+
+    #[test]
+    fn add_prepared_uses_the_given_thumbnail_and_fingerprint() {
+        let dir = tempfile::tempdir().unwrap();
+        let img = image_file(dir.path(), "a.png");
+        let mut lib = library(dir.path());
+        // Deliberately not what the image would give, to tell them apart.
+        let print = Fingerprint { hashes: vec![42], width: 7, height: 5 };
+        let thumbnail = DynamicImage::ImageRgb8(image::RgbImage::new(3, 2));
+        let prepared = Prepared { fingerprint: Some(print.clone()), thumbnail: Some(thumbnail) };
+
+        let id = lib.add_prepared(&img, &["x"], prepared).unwrap();
+        assert_eq!(lib.db().fingerprint(id).unwrap(), Some(print));
+        let thumb = image::open(thumbs::thumbnail_path(&img)).unwrap();
+        assert_eq!((thumb.width(), thumb.height()), (3, 2));
+        assert_eq!(tag_file(&img), "x\n");
     }
 
     #[test]

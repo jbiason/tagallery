@@ -7,29 +7,52 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Id, Key, Modifiers, RichText, Sense};
 use tagallery::db::{Database, ImageId, SimilarImage};
+use tagallery::library::Prepared;
 use tagallery::similar::{self, Fingerprint};
+use tagallery::thumbs;
 
 use super::loader::Loader;
 use super::thumbnails::{Thumbnail, ThumbnailCache};
 
+/// (image path, whether to also keep its thumbnail, see
+/// [`Fingerprinter::prepare`])
+type Job = (PathBuf, bool);
+type Done = Result<(Fingerprint, Option<image::DynamicImage>), String>;
+
 /// Fingerprints of images, computed by a background worker and kept.
 pub struct Fingerprinter {
-    loader: Loader<PathBuf, Result<Fingerprint, String>>,
+    loader: Loader<Job, Done>,
     known: HashMap<PathBuf, Option<Result<Fingerprint, String>>>,
+    /// Thumbnails made along the way for images about to be added.
+    thumbnails: HashMap<PathBuf, image::DynamicImage>,
 }
 
 impl Fingerprinter {
     pub fn new(ctx: &egui::Context) -> Self {
-        let loader = Loader::new(ctx, "fingerprint", 1, |path: &PathBuf| {
-            similar::fingerprint(path).map_err(|e| e.to_string())
+        let loader = Loader::new(ctx, "fingerprint", 1, |(path, prepare): &Job| {
+            let result = if *prepare {
+                thumbs::generate(path).and_then(|thumb| {
+                    let print = similar::fingerprint_with_thumbnail(path, &thumb)?;
+                    Ok((print, Some(thumb)))
+                })
+            } else {
+                similar::fingerprint(path).map(|print| (print, None))
+            };
+            result.map_err(|e| e.to_string())
         });
-        Self { loader, known: HashMap::new() }
+        Self { loader, known: HashMap::new(), thumbnails: HashMap::new() }
     }
 
     /// Picks up finished fingerprints. Call once per frame.
     pub fn begin_frame(&mut self) {
-        for (path, result) in self.loader.results() {
-            self.known.insert(path, Some(result));
+        for ((path, _), result) in self.loader.results() {
+            let print = result.map(|(print, thumb)| {
+                if let Some(thumb) = thumb {
+                    self.thumbnails.insert(path.clone(), thumb);
+                }
+                print
+            });
+            self.known.insert(path, Some(print));
         }
     }
 
@@ -38,15 +61,41 @@ impl Fingerprinter {
         self.known
             .entry(path.to_path_buf())
             .or_insert_with(|| {
-                self.loader.request(path.to_path_buf());
+                self.loader.request((path.to_path_buf(), false));
                 None
             })
             .as_ref()
     }
 
+    /// Gets images about to be added (the first one first) ready in the
+    /// background: their fingerprint, and a thumbnail to write when they
+    /// are added (see [`Fingerprinter::take_prepared`]). Thumbnails kept
+    /// for any other image are dropped.
+    pub fn prepare(&mut self, paths: &[&Path]) {
+        self.thumbnails.retain(|path, _| paths.contains(&path.as_path()));
+        // The loader serves the newest request first.
+        for path in paths.iter().rev() {
+            if !self.known.contains_key(*path) {
+                self.known.insert(path.to_path_buf(), None);
+                self.loader.request((path.to_path_buf(), true));
+            }
+        }
+    }
+
+    /// What is ready for adding `path`; anything missing (e.g. still being
+    /// computed) is left for the library to compute.
+    pub fn take_prepared(&mut self, path: &Path) -> Prepared {
+        let fingerprint = match self.known.get(path) {
+            Some(Some(Ok(print))) => Some(print.clone()),
+            _ => None,
+        };
+        Prepared { fingerprint, thumbnail: self.thumbnails.remove(path) }
+    }
+
     /// Drops what is known about `path` (e.g. it was deleted).
     pub fn forget(&mut self, path: &Path) {
         self.known.remove(path);
+        self.thumbnails.remove(path);
     }
 }
 
