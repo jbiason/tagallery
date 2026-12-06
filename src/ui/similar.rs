@@ -68,6 +68,10 @@ enum State {
     Failed(String),
 }
 
+/// While the library is being indexed, searches are repeated this often
+/// (in seconds) to pick up newly indexed images.
+const RESEARCH_SECONDS: f64 = 1.0;
+
 /// Looks for images in the library similar to one image.
 pub struct SimilarSearch {
     path: PathBuf,
@@ -75,15 +79,33 @@ pub struct SimilarSearch {
     exclude: Option<ImageId>,
     with_tags: bool,
     state: State,
+    /// When the last search ran, and whether the library was being indexed
+    /// then (so it's searched again, see [`RESEARCH_SECONDS`]).
+    searched_at: f64,
+    while_indexing: bool,
 }
 
 impl SimilarSearch {
     pub fn new(path: PathBuf, exclude: Option<ImageId>, with_tags: bool) -> Self {
-        Self { path, exclude, with_tags, state: State::Waiting }
+        Self { path, exclude, with_tags, state: State::Waiting, searched_at: 0.0, while_indexing: false }
     }
 
-    /// Runs the search once the fingerprint is known. Call every frame.
-    fn update(&mut self, db: &Database, fingerprints: &mut Fingerprinter) {
+    /// Runs the search once the fingerprint is known, and again while the
+    /// library is being indexed and once it's done. Call every frame.
+    fn update(&mut self, ctx: &egui::Context, db: &Database, fingerprints: &mut Fingerprinter, indexing: bool) {
+        if let State::Ready(found) = &self.state {
+            if !self.while_indexing {
+                return;
+            }
+            let wait = self.searched_at + RESEARCH_SECONDS - ctx.input(|i| i.time);
+            if indexing && wait > 0.0 {
+                ctx.request_repaint_after_secs(wait as f32);
+                return;
+            }
+            let print = found.print.clone();
+            self.run(ctx, db, print, indexing);
+            return;
+        }
         if !matches!(self.state, State::Waiting) {
             return;
         }
@@ -102,10 +124,19 @@ impl SimilarSearch {
                 Some(Ok(print)) => print.clone(),
             },
         };
+        self.run(ctx, db, print, indexing);
+    }
+
+    fn run(&mut self, ctx: &egui::Context, db: &Database, print: Fingerprint, indexing: bool) {
         self.state = match self.search(db, &print) {
             Ok(rows) => State::Ready(Found { print, rows }),
             Err(e) => State::Failed(e.to_string()),
         };
+        self.searched_at = ctx.input(|i| i.time);
+        self.while_indexing = indexing;
+        if indexing {
+            ctx.request_repaint_after_secs(RESEARCH_SECONDS as f32);
+        }
     }
 
     fn search(&self, db: &Database, print: &Fingerprint) -> tagallery::Result<Vec<Row>> {
@@ -136,8 +167,9 @@ impl SimilarSearch {
     }
 
     /// The add dialog's section: nothing while searching or when there's no
-    /// match, otherwise a warning with the matches. Returns the match whose
-    /// compare button was clicked.
+    /// match (except a note while the library is being indexed), otherwise a
+    /// warning with the matches. Returns the match whose compare button was
+    /// clicked.
     pub fn compact_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -146,9 +178,14 @@ impl SimilarSearch {
         thumbs: &mut ThumbnailCache,
         indexing: bool,
     ) -> Option<SimilarImage> {
-        self.update(db, fingerprints);
+        self.update(ui.ctx(), db, fingerprints, indexing);
         let found = match &self.state {
             State::Ready(found) if !found.rows.is_empty() => found,
+            State::Ready(_) if indexing => {
+                ui.weak("Still indexing the library; similar images may show up here.");
+                ui.separator();
+                return None;
+            }
             State::Failed(e) => {
                 ui.weak(format!("Couldn't look for similar images: {e}"));
                 ui.separator();
@@ -302,7 +339,7 @@ impl SimilarDialog {
         indexing: bool,
         in_gallery: impl Fn(ImageId) -> bool,
     ) -> Outcome {
-        self.search.update(db, fingerprints);
+        self.search.update(ctx, db, fingerprints, indexing);
         let mut outcome = Outcome::Pending;
         let max_height = ctx.content_rect().height() * 0.7;
         let modal = egui::Modal::new(Id::unique("similar-dialog")).show(ctx, |ui| {
