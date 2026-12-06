@@ -110,19 +110,35 @@ impl CompareDialog {
 
             ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
                 ui.weak("Moving to the trash can be undone from the desktop's trash · Esc to go back");
-                ui.horizontal(|ui| {
+                // Each side's button centred under its image, Close in the
+                // middle, between the two.
+                let gap = ui.spacing().item_spacing.x;
+                let height = ui.spacing().interact_size.y;
+                let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+                let half = (row.width() - gap) / 2.0;
+                let left_half = egui::Rect::from_min_size(row.min, egui::vec2(half, height));
+                let right_half = left_half.translate(egui::vec2(half + gap, 0.0));
+                let centred = |ui: &mut egui::Ui, rect: egui::Rect, add: &mut dyn FnMut(&mut egui::Ui)| {
+                    let builder = egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Center));
+                    ui.scope_builder(builder, |ui| add(ui));
+                };
+                centred(ui, left_half, &mut |ui| {
                     let keep = ui
-                        .button("Keep existing")
+                        .button("Keep this and delete incoming")
                         .on_hover_text("Move the image being added to the trash, and go on to the next one");
                     if keep.clicked() {
                         outcome = Outcome::KeepExisting;
                     }
+                });
+                centred(ui, right_half, &mut |ui| {
                     let replace = ui.button("Replace with incoming").on_hover_text(
                         "Move the library's image to the trash, and add this one with the library image's tags",
                     );
                     if replace.clicked() {
                         outcome = Outcome::Replace(self.existing.image.id);
                     }
+                });
+                centred(ui, row, &mut |ui| {
                     if ui.button("Close").on_hover_text("Back to adding, nothing changes").clicked() {
                         outcome = Outcome::Close;
                     }
