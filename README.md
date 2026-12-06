@@ -240,6 +240,14 @@ image comes back with its tags.
 | Ctrl+Enter   | Save                                     |
 | Ctrl+C       | Copy the image to the clipboard (copies the text instead when some is selected in the input) |
 
+**Add folder**
+
+| Key | Action                       |
+|-----|------------------------------|
+| O   | Add this folder only         |
+| S   | Include its subfolders       |
+| Esc | Cancel                       |
+
 **Rename tag / Move images**
 
 | Key          | Action                                   |

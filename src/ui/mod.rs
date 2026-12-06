@@ -425,16 +425,25 @@ impl App {
             ui.add_space(8.0);
             ui.separator();
             ui.horizontal(|ui| {
-                if ui.button("This folder only").clicked() {
+                let button = |text, key| egui::Button::new(text).shortcut_text(key);
+                if ui.add(button("This folder only", "O")).clicked() {
                     recursive = Some(false);
                 }
-                if ui.button("Include subfolders").clicked() {
+                if ui.add(button("Include subfolders", "S")).clicked() {
                     recursive = Some(true);
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.add(button("Cancel", "Esc")).clicked() {
                     ui.close();
                 }
             });
+        });
+        // Esc already closes the modal.
+        ctx.input_mut(|i| {
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::O) {
+                recursive = Some(false);
+            } else if i.consume_key(egui::Modifiers::NONE, egui::Key::S) {
+                recursive = Some(true);
+            }
         });
         let Some(recursive) = recursive else {
             if modal.should_close() {
