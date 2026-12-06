@@ -36,19 +36,7 @@ impl Gallery {
     /// Related tags whose name contains `query` (case-insensitive), names
     /// starting with it first; otherwise in [`Self::related`] order.
     pub fn related_matching(&self, query: &str) -> Vec<&TagCount> {
-        let query = query.trim().to_lowercase();
-        let mut prefix = Vec::new();
-        let mut inner = Vec::new();
-        for tc in &self.related {
-            let name = tc.tag.name.to_lowercase();
-            if name.starts_with(&query) {
-                prefix.push(tc);
-            } else if name.contains(&query) {
-                inner.push(tc);
-            }
-        }
-        prefix.extend(inner);
-        prefix
+        crate::tag_editor::matching(&self.related, query).into_iter().map(|i| &self.related[i]).collect()
     }
 
     pub fn selected_index(&self) -> Option<usize> {

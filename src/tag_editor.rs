@@ -1,15 +1,14 @@
 //! Toolkit-agnostic state for editing an image's tag list with
 //! auto-completion. The UI renders it and forwards keys/clicks.
 //!
-//! Suggestions are existing tags matching the typed prefix (most used first).
-//! If the typed text isn't exactly an existing tag, a "create" entry is
-//! appended so new tags are possible but never created by accident.
+//! Suggestions are existing tags whose name contains the typed text (names
+//! starting with it first, then by usage), or every tag while nothing is
+//! typed. If the typed text isn't exactly an existing tag, a "create" entry
+//! comes first, so new tags are possible but never created by accident: the
+//! best existing match is highlighted, and ↑ reaches the create entry.
 
 use crate::Result;
-use crate::db::{Database, normalize_tag};
-
-/// How many existing tags to suggest at most.
-pub const MAX_SUGGESTIONS: usize = 8;
+use crate::db::{Database, TagCount, normalize_tag};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Suggestion {
@@ -27,14 +26,27 @@ impl Suggestion {
     }
 }
 
+/// Indices of the tags whose name contains `query` (case-insensitive):
+/// names starting with it first, then the others, each group in the given
+/// order. An empty query matches everything.
+pub fn matching(tags: &[TagCount], query: &str) -> Vec<usize> {
+    let query = query.trim().to_lowercase();
+    let names: Vec<String> = tags.iter().map(|t| t.tag.name.to_lowercase()).collect();
+    let prefix = (0..tags.len()).filter(|&n| names[n].starts_with(&query));
+    let inside = (0..tags.len()).filter(|&n| !names[n].starts_with(&query) && names[n].contains(&query));
+    prefix.chain(inside).collect()
+}
+
 #[derive(Debug, Default)]
 pub struct TagEditor {
     tags: Vec<String>,
     input: String,
     suggestions: Vec<Suggestion>,
-    highlighted: usize,
+    highlighted: Option<usize>,
     /// Input the current suggestions were computed for.
     queried: Option<String>,
+    /// Every tag in the library, most used first (loaded once).
+    all: Option<Vec<TagCount>>,
 }
 
 impl TagEditor {
@@ -68,8 +80,10 @@ impl TagEditor {
         &self.suggestions
     }
 
+    /// The suggestion Enter would take. Nothing is highlighted while the
+    /// input is empty, until ↑/↓ is pressed.
     pub fn highlighted(&self) -> Option<usize> {
-        (!self.suggestions.is_empty()).then_some(self.highlighted)
+        self.highlighted.filter(|&i| i < self.suggestions.len())
     }
 
     /// Recomputes suggestions if the input changed since the last call.
@@ -78,36 +92,47 @@ impl TagEditor {
         if self.queried.as_deref() == Some(typed) {
             return Ok(());
         }
-        self.queried = Some(typed.to_owned());
-        self.suggestions.clear();
-        self.highlighted = 0;
-        if typed.is_empty() {
-            return Ok(());
+        let typed = typed.to_owned();
+        if self.all.is_none() {
+            let mut all = db.all_tags()?;
+            all.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.tag.name.cmp(&b.tag.name)));
+            self.all = Some(all);
         }
+        let all = self.all.as_deref().unwrap_or_default();
         let typed_lower = typed.to_lowercase();
-        let mut exact = false;
-        for tc in db.complete_tag(typed, MAX_SUGGESTIONS + self.tags.len())? {
-            exact |= tc.tag.name.to_lowercase() == typed_lower;
-            if !self.contains(&tc.tag.name) && self.suggestions.len() < MAX_SUGGESTIONS {
-                self.suggestions.push(Suggestion::Existing { name: tc.tag.name, count: tc.count });
-            }
-        }
-        if !exact && !self.contains(typed) {
+        let exact = all.iter().any(|t| t.tag.name.to_lowercase() == typed_lower);
+
+        self.suggestions.clear();
+        if !typed.is_empty() && !exact && !self.contains(&typed) {
             self.suggestions.push(Suggestion::Create(typed_lower));
         }
+        let first_existing = self.suggestions.len();
+        for index in matching(all, &typed) {
+            let tc = &all[index];
+            if !self.contains(&tc.tag.name) {
+                self.suggestions.push(Suggestion::Existing { name: tc.tag.name.clone(), count: tc.count });
+            }
+        }
+        self.highlighted = match () {
+            _ if typed.is_empty() || self.suggestions.is_empty() => None,
+            _ if first_existing < self.suggestions.len() => Some(first_existing),
+            _ => Some(0),
+        };
+        self.queried = Some(typed);
         Ok(())
     }
 
     pub fn highlight_next(&mut self) {
-        if !self.suggestions.is_empty() {
-            self.highlighted = (self.highlighted + 1) % self.suggestions.len();
+        let n = self.suggestions.len();
+        if n > 0 {
+            self.highlighted = Some(self.highlighted().map_or(0, |h| (h + 1) % n));
         }
     }
 
     pub fn highlight_previous(&mut self) {
-        if !self.suggestions.is_empty() {
-            let n = self.suggestions.len();
-            self.highlighted = (self.highlighted + n - 1) % n;
+        let n = self.suggestions.len();
+        if n > 0 {
+            self.highlighted = Some(self.highlighted().map_or(n - 1, |h| (h + n - 1) % n));
         }
     }
 
@@ -202,16 +227,40 @@ mod tests {
     }
 
     #[test]
-    fn suggests_existing_then_create() {
+    fn suggests_create_first_with_best_match_highlighted() {
         let db = db();
         let mut e = TagEditor::default();
         typed(&mut e, &db, "ca");
-        assert_eq!(names(&e), ["cat", "car", "+ca"]);
+        assert_eq!(names(&e), ["+ca", "cat", "car"]);
+        assert_eq!(e.highlighted(), Some(1));
         typed(&mut e, &db, "CAT");
         assert_eq!(names(&e), ["cat"], "exact match (any case) offers no create");
+        typed(&mut e, &db, "zzz");
+        assert_eq!(names(&e), ["+zzz"]);
+        assert_eq!(e.highlighted(), Some(0));
+    }
+
+    #[test]
+    fn matches_inside_names_after_prefix_matches() {
+        let mut db = db();
+        db.add_image(Path::new("/3"), &["scattered", "tabby"]).unwrap();
+        let mut e = TagEditor::default();
+        typed(&mut e, &db, "at");
+        assert_eq!(names(&e), ["+at", "cat", "scattered"]);
+        typed(&mut e, &db, "t");
+        assert_eq!(names(&e), ["+t", "tabby", "cat", "cute", "scattered"]);
+    }
+
+    #[test]
+    fn empty_input_lists_everything_without_highlight() {
+        let db = db();
+        let mut e = TagEditor::new(["car"]);
         typed(&mut e, &db, "  ");
-        assert!(e.suggestions().is_empty());
+        assert_eq!(names(&e), ["cat", "cute"], "most used first, chosen ones left out");
         assert_eq!(e.highlighted(), None);
+        assert!(!e.commit(), "Enter on empty input adds nothing");
+        e.highlight_next();
+        assert_eq!(e.highlighted(), Some(0));
     }
 
     #[test]
@@ -224,8 +273,8 @@ mod tests {
         assert_eq!(e.input(), "");
 
         typed(&mut e, &db, "ca");
-        assert_eq!(names(&e), ["car", "+ca"], "chosen tags aren't suggested");
-        e.highlight_next();
+        assert_eq!(names(&e), ["+ca", "car"], "chosen tags aren't suggested");
+        e.highlight_previous();
         assert!(e.commit());
         assert_eq!(e.tags(), ["cat", "ca"]);
     }
@@ -235,11 +284,26 @@ mod tests {
         let db = db();
         let mut e = TagEditor::default();
         typed(&mut e, &db, "c");
-        assert_eq!(names(&e), ["cat", "car", "cute", "+c"]);
+        assert_eq!(names(&e), ["+c", "cat", "car", "cute"]);
+        assert_eq!(e.highlighted(), Some(1));
+        e.highlight_previous();
         e.highlight_previous();
         assert_eq!(e.highlighted(), Some(3));
         e.highlight_next();
         assert_eq!(e.highlighted(), Some(0));
+    }
+
+    #[test]
+    fn matching_puts_prefix_matches_first() {
+        use crate::db::{Tag, TagId};
+        let tags: Vec<TagCount> = ["seaside", "beach", "Sea", "sunset", "overseas"]
+            .iter()
+            .enumerate()
+            .map(|(n, name)| TagCount { tag: Tag { id: TagId(n as i64), name: (*name).into() }, count: 1 })
+            .collect();
+        assert_eq!(matching(&tags, " SEA "), [0, 2, 4]);
+        assert_eq!(matching(&tags, "").len(), 5);
+        assert!(matching(&tags, "zzz").is_empty());
     }
 
     #[test]

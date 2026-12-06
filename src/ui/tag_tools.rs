@@ -7,6 +7,7 @@
 
 use eframe::egui::{self, Id, Key, Modifiers, PopupCloseBehavior};
 use tagallery::db::{Database, TagCount, TagId};
+use tagallery::tag_editor::matching as filter_tags;
 
 pub enum ToolKind {
     Rename,
@@ -365,44 +366,5 @@ impl ToolDialog {
             ToolKind::Rename => Outcome::Rename { tag, new_name: text },
             ToolKind::Move => Outcome::Move { from: tag, to: text },
         }
-    }
-}
-
-/// Indices of the tags matching `search` (case-insensitive): names starting
-/// with it first, then names containing it elsewhere, each group in the
-/// original order. An empty search matches everything.
-fn filter_tags(tags: &[TagCount], search: &str) -> Vec<usize> {
-    let search = search.trim().to_lowercase();
-    let names: Vec<String> = tags.iter().map(|t| t.tag.name.to_lowercase()).collect();
-    let prefix = (0..tags.len()).filter(|&n| names[n].starts_with(&search));
-    let inside = (0..tags.len()).filter(|&n| !names[n].starts_with(&search) && names[n].contains(&search));
-    prefix.chain(inside).collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tagallery::db::Tag;
-
-    fn tags(names: &[&str]) -> Vec<TagCount> {
-        names
-            .iter()
-            .enumerate()
-            .map(|(n, name)| TagCount { tag: Tag { id: TagId(n as i64), name: (*name).into() }, count: 1 })
-            .collect()
-    }
-
-    #[test]
-    fn filter_puts_prefix_matches_first() {
-        let t = tags(&["seaside", "beach", "Sea", "sunset", "overseas"]);
-        assert_eq!(filter_tags(&t, "sea"), [0, 2, 4]);
-        assert_eq!(filter_tags(&t, " SEA "), [0, 2, 4]);
-    }
-
-    #[test]
-    fn empty_filter_keeps_everything() {
-        let t = tags(&["b", "a"]);
-        assert_eq!(filter_tags(&t, ""), [0, 1]);
-        assert!(filter_tags(&t, "zzz").is_empty());
     }
 }

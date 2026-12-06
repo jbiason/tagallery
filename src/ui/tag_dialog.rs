@@ -2,6 +2,9 @@
 //! Used when adding images and when editing an opened image. It covers most
 //! of the window: a large preview on the left, tags on the right.
 //!
+//! The suggestion list shows every tag while nothing is typed and the tags
+//! containing the text otherwise (see [`TagEditor`]).
+//!
 //! Keys while typing: ↑/↓ pick a suggestion, Enter adds it, Tab completes the
 //! text, Backspace on empty input removes the last tag, Ctrl+Enter saves,
 //! Esc cancels. Ctrl+C copies the image to the clipboard (unless text is
@@ -60,11 +63,13 @@ pub struct TagDialog {
     /// Shows a "Skip" button (for queues of images to add).
     pub skippable: bool,
     focus_requested: bool,
+    /// The highlight moved by key this frame (scroll it into view).
+    highlight_moved: bool,
 }
 
 impl TagDialog {
     pub fn new(title: String, editor: TagEditor, skippable: bool) -> Self {
-        Self { title, editor, skippable, focus_requested: false }
+        Self { title, editor, skippable, focus_requested: false, highlight_moved: false }
     }
 
     /// `in_library`: whether `image` is already in the library (its
@@ -198,9 +203,11 @@ impl TagDialog {
                 }
                 if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
                     self.editor.highlight_next();
+                    self.highlight_moved = true;
                 }
                 if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
                     self.editor.highlight_previous();
+                    self.highlight_moved = true;
                 }
                 if i.consume_key(Modifiers::NONE, Key::Tab) {
                     self.editor.complete();
@@ -234,10 +241,15 @@ impl TagDialog {
                 Suggestion::Existing { name, count } => RichText::new(format!("{name}  ({count})")),
                 Suggestion::Create(name) => RichText::new(format!("Create “{name}”")).italics(),
             };
-            if ui.selectable_label(highlighted == Some(i), text).clicked() {
+            let item = ui.selectable_label(highlighted == Some(i), text);
+            if highlighted == Some(i) && self.highlight_moved {
+                item.scroll_to_me(None);
+            }
+            if item.clicked() {
                 accept = Some(i);
             }
         }
+        self.highlight_moved = false;
         if let Some(i) = accept {
             self.editor.accept(i);
             ui.memory_mut(|m| m.request_focus(Id::unique("tag-dialog-input")));

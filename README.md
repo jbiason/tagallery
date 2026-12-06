@@ -17,8 +17,10 @@ Tagallery shows every image in its library as a grid of thumbnails. You give
 each image tags when you add it, then find images by filtering on those tags
 rather than by digging through folders.
 
-- **Tag on import.** Adding images asks for each one's tags, with
-  autocompletion from tags you already use. New tags are created as you type.
+- **Tag on import.** Adding images asks for each one's tags. The list of
+  tags you already use narrows as you type, matching anywhere in the name
+  (names starting with the text come first). Anything else becomes a new tag
+  through the "Create" entry at the top of the list.
 - **Filter by tags.** The sidebar narrows the grid to images that have every
   tag in the filter, and suggests related tags found on the matching images.
 - **Full view.** Click a thumbnail to open it filling the window, then move
