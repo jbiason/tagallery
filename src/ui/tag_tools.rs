@@ -39,6 +39,9 @@ pub struct ToolDialog {
     shown: bool,
     /// Highlighted suggestion for the "To" field.
     target_highlight: Option<usize>,
+    /// Put the cursor back in the text field on the next frame (after a
+    /// failed rename or move).
+    refocus: bool,
 }
 
 impl ToolDialog {
@@ -63,7 +66,13 @@ impl ToolDialog {
             combo_was_open: false,
             shown: false,
             target_highlight: None,
+            refocus: false,
         })
+    }
+
+    /// The rename or move failed: back to the text field to fix it.
+    pub fn refocus(&mut self) {
+        self.refocus = true;
     }
 
     pub fn show(&mut self, ctx: &egui::Context) -> Outcome {
@@ -109,8 +118,17 @@ impl ToolDialog {
                     field.request_focus();
                     self.focus_requested = true;
                 }
-                if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && self.validate().is_ok() {
-                    outcome = self.confirm();
+                if std::mem::take(&mut self.refocus) {
+                    field.request_focus();
+                }
+                // Enter takes the focus away from the field; if the name
+                // isn't acceptable, it goes back so it can be fixed.
+                if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    if self.validate().is_ok() {
+                        outcome = self.confirm();
+                    } else {
+                        field.request_focus();
+                    }
                 }
                 ui.end_row();
             });

@@ -527,7 +527,12 @@ impl App {
             ),
         };
         if self.report(result).is_none() {
-            return; // keep the dialog open; the error is in the status bar
+            // Keep the dialog open, ready to fix the name; the error is in
+            // the status bar.
+            if let Some(tool) = &mut self.tool {
+                tool.refocus();
+            }
+            return;
         }
         self.status = Some(done);
         self.tool = None;
