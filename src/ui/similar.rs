@@ -1,0 +1,333 @@
+//! Similar images: fingerprints computed in the background, the search
+//! against the library, the result list (shared by the add dialog and the
+//! full view's dialog) and the full view's "Similar images" dialog.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use eframe::egui::{self, Id, Key, Modifiers, RichText, Sense};
+use tagallery::db::{Database, ImageId, SimilarImage};
+use tagallery::similar::{self, Fingerprint};
+
+use super::loader::Loader;
+use super::thumbnails::{Thumbnail, ThumbnailCache};
+
+/// Fingerprints of images, computed by a background worker and kept.
+pub struct Fingerprinter {
+    loader: Loader<PathBuf, Result<Fingerprint, String>>,
+    known: HashMap<PathBuf, Option<Result<Fingerprint, String>>>,
+}
+
+impl Fingerprinter {
+    pub fn new(ctx: &egui::Context) -> Self {
+        let loader = Loader::new(ctx, "fingerprint", 1, |path: &PathBuf| {
+            similar::fingerprint(path).map_err(|e| e.to_string())
+        });
+        Self { loader, known: HashMap::new() }
+    }
+
+    /// Picks up finished fingerprints. Call once per frame.
+    pub fn begin_frame(&mut self) {
+        for (path, result) in self.loader.results() {
+            self.known.insert(path, Some(result));
+        }
+    }
+
+    /// The fingerprint of `path`, or `None` while it's being computed.
+    fn get(&mut self, path: &Path) -> Option<&Result<Fingerprint, String>> {
+        self.known
+            .entry(path.to_path_buf())
+            .or_insert_with(|| {
+                self.loader.request(path.to_path_buf());
+                None
+            })
+            .as_ref()
+    }
+
+    /// Drops what is known about `path` (e.g. it was deleted).
+    pub fn forget(&mut self, path: &Path) {
+        self.known.remove(path);
+    }
+}
+
+/// A similar image, with its tags if they were asked for.
+pub struct Row {
+    pub similar: SimilarImage,
+    pub tags: Vec<String>,
+}
+
+pub struct Found {
+    /// The searched image's own fingerprint.
+    pub print: Fingerprint,
+    pub rows: Vec<Row>,
+}
+
+enum State {
+    Waiting,
+    Ready(Found),
+    Failed(String),
+}
+
+/// Looks for images in the library similar to one image.
+pub struct SimilarSearch {
+    path: PathBuf,
+    /// The image itself, if it's in the library (left out of the results).
+    exclude: Option<ImageId>,
+    with_tags: bool,
+    state: State,
+}
+
+impl SimilarSearch {
+    pub fn new(path: PathBuf, exclude: Option<ImageId>, with_tags: bool) -> Self {
+        Self { path, exclude, with_tags, state: State::Waiting }
+    }
+
+    /// Runs the search once the fingerprint is known. Call every frame.
+    fn update(&mut self, db: &Database, fingerprints: &mut Fingerprinter) {
+        if !matches!(self.state, State::Waiting) {
+            return;
+        }
+        let stored = match self.exclude {
+            Some(id) => db.fingerprint(id).unwrap_or(None),
+            None => None,
+        };
+        let print = match stored {
+            Some(print) => print,
+            None => match fingerprints.get(&self.path) {
+                None => return,
+                Some(Err(e)) => {
+                    self.state = State::Failed(e.clone());
+                    return;
+                }
+                Some(Ok(print)) => *print,
+            },
+        };
+        self.state = match self.search(db, print) {
+            Ok(rows) => State::Ready(Found { print, rows }),
+            Err(e) => State::Failed(e.to_string()),
+        };
+    }
+
+    fn search(&self, db: &Database, print: Fingerprint) -> tagallery::Result<Vec<Row>> {
+        db.similar_images(print.hash, similar::MAX_DISTANCE, self.exclude)?
+            .into_iter()
+            .map(|similar| {
+                let tags = if self.with_tags {
+                    db.tags_of(similar.image.id)?.into_iter().map(|t| t.name).collect()
+                } else {
+                    Vec::new()
+                };
+                Ok(Row { similar, tags })
+            })
+            .collect()
+    }
+
+    /// The image's own size, once known.
+    pub fn dimensions(&self) -> Option<(u32, u32)> {
+        match &self.state {
+            State::Ready(found) => Some((found.print.width, found.print.height)),
+            _ => None,
+        }
+    }
+
+    /// The add dialog's section: nothing while searching or when there's no
+    /// match, otherwise a warning with the matches.
+    pub fn compact_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        db: &Database,
+        fingerprints: &mut Fingerprinter,
+        thumbs: &mut ThumbnailCache,
+        indexing: bool,
+    ) {
+        self.update(db, fingerprints);
+        let found = match &self.state {
+            State::Ready(found) if !found.rows.is_empty() => found,
+            State::Failed(e) => {
+                ui.weak(format!("Couldn't look for similar images: {e}"));
+                ui.separator();
+                return;
+            }
+            _ => return,
+        };
+        let n = found.rows.len();
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            format!("⚠ {n} similar image{} already in the library", if n == 1 { "" } else { "s" }),
+        );
+        if indexing {
+            ui.weak("Still indexing the library; there may be more.");
+        }
+        egui::ScrollArea::vertical().id_salt("similar-compact").max_height(170.0).show(ui, |ui| {
+            rows_ui(ui, found, thumbs, 48.0, |_| false);
+        });
+        ui.separator();
+    }
+}
+
+/// Plain-words closeness for a hash distance.
+fn closeness(distance: u32) -> &'static str {
+    match distance {
+        0 => "identical",
+        1..=4 => "nearly identical",
+        _ => "similar",
+    }
+}
+
+/// How `other` compares in size to `this`.
+fn size_note(this: &Fingerprint, other: &Fingerprint) -> &'static str {
+    let pixels = |p: &Fingerprint| u64::from(p.width) * u64::from(p.height);
+    match pixels(other).cmp(&pixels(this)) {
+        std::cmp::Ordering::Greater => "larger",
+        std::cmp::Ordering::Less => "smaller",
+        std::cmp::Ordering::Equal => "same size",
+    }
+}
+
+/// The matches, one per row: thumbnail, name, size, closeness and (if
+/// loaded) tags. Rows for which `clickable` holds can be clicked; returns
+/// the clicked one.
+fn rows_ui(
+    ui: &mut egui::Ui,
+    found: &Found,
+    thumbs: &mut ThumbnailCache,
+    thumb_side: f32,
+    clickable: impl Fn(ImageId) -> bool,
+) -> Option<ImageId> {
+    let mut clicked = None;
+    for row in &found.rows {
+        let print = &row.similar.fingerprint;
+        let path = &row.similar.image.path;
+        let inner = ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(thumb_side, thumb_side), Sense::hover());
+            match thumbs.get(path) {
+                Thumbnail::Ready(texture) => {
+                    let size = texture.resolution_vec2();
+                    let scale = (rect.width() / size.x).min(rect.height() / size.y);
+                    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                    let fitted = egui::Rect::from_center_size(rect.center(), size * scale);
+                    ui.painter().image(texture.id(), fitted, uv, egui::Color32::WHITE);
+                }
+                Thumbnail::Loading => egui::Spinner::new().paint_at(ui, rect.shrink(thumb_side / 4.0)),
+                Thumbnail::Failed(_) => {
+                    let font = super::fonts::scaled(ui, 18.0);
+                    let color = ui.visuals().warn_fg_color;
+                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "⚠", font, color);
+                }
+            }
+            ui.vertical(|ui| {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
+                ui.label(format!(
+                    "{} × {} ({}) · {}",
+                    print.width,
+                    print.height,
+                    size_note(&found.print, print),
+                    closeness(row.similar.distance)
+                ));
+                if !row.tags.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(row.tags.join(", ")).weak()).wrap());
+                }
+            });
+        });
+        let id = row.similar.image.id;
+        let mut response = inner.response.on_hover_text(path.display().to_string());
+        if clickable(id) {
+            let row_id = ui.make_persistent_id(("similar-row", id));
+            response = ui.interact(response.rect, row_id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if response.hovered() {
+                let stroke = ui.visuals().widgets.hovered.bg_stroke;
+                ui.painter().rect_stroke(response.rect.expand(2.0), 4.0, stroke, egui::StrokeKind::Outside);
+            }
+            if response.clicked() {
+                clicked = Some(id);
+            }
+        }
+        ui.add_space(4.0);
+    }
+    clicked
+}
+
+pub enum Outcome {
+    Pending,
+    Close,
+    /// Open this image in full view.
+    Open(ImageId),
+}
+
+/// The full view's "Similar images" dialog.
+pub struct SimilarDialog {
+    pub search: SimilarSearch,
+}
+
+impl SimilarDialog {
+    pub fn new(path: PathBuf, image: ImageId) -> Self {
+        Self { search: SimilarSearch::new(path, Some(image), true) }
+    }
+
+    /// `in_gallery`: whether an image can be opened (it's in the grid as
+    /// filtered now).
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        db: &Database,
+        fingerprints: &mut Fingerprinter,
+        thumbs: &mut ThumbnailCache,
+        indexing: bool,
+        in_gallery: impl Fn(ImageId) -> bool,
+    ) -> Outcome {
+        self.search.update(db, fingerprints);
+        let mut outcome = Outcome::Pending;
+        let max_height = ctx.content_rect().height() * 0.7;
+        let modal = egui::Modal::new(Id::unique("similar-dialog")).show(ctx, |ui| {
+            ui.set_width(560.0);
+            ui.heading("Similar images");
+            let name = self.search.path.file_name().unwrap_or_default().to_string_lossy();
+            match self.search.dimensions() {
+                Some((w, h)) => ui.label(format!("{name} · {w} × {h}")),
+                None => ui.label(name),
+            };
+            ui.add_space(6.0);
+            match &self.search.state {
+                State::Waiting => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Looking…");
+                    });
+                }
+                State::Failed(e) => {
+                    let color = ui.visuals().error_fg_color;
+                    ui.colored_label(color, format!("Couldn't look for similar images: {e}"));
+                }
+                State::Ready(found) if found.rows.is_empty() => {
+                    ui.weak("No similar images in the library.");
+                }
+                State::Ready(found) => {
+                    egui::ScrollArea::vertical().max_height(max_height).show(ui, |ui| {
+                        if let Some(id) = rows_ui(ui, found, thumbs, 96.0, &in_gallery) {
+                            outcome = Outcome::Open(id);
+                        }
+                    });
+                    if found.rows.iter().any(|r| !in_gallery(r.similar.image.id)) {
+                        ui.weak("Images outside the current filter can't be opened from here.");
+                    }
+                }
+            }
+            if indexing {
+                ui.weak("Still indexing the library; results may be incomplete.");
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Close").clicked() {
+                    outcome = Outcome::Close;
+                }
+                ui.weak("Click an image to open it · S or Esc to close");
+            });
+        });
+        let close = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::S)) || modal.should_close();
+        if close && matches!(outcome, Outcome::Pending) {
+            outcome = Outcome::Close;
+        }
+        outcome
+    }
+}

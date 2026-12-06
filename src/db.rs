@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 
+use crate::similar::{self, Fingerprint};
 use crate::{Error, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -30,6 +31,15 @@ pub struct Tag {
     pub name: String,
 }
 
+/// An image found by [`Database::similar_images`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SimilarImage {
+    pub image: Image,
+    pub fingerprint: Fingerprint,
+    /// Bits differing from the searched hash (0: looks identical).
+    pub distance: u32,
+}
+
 /// A tag together with how many images (within some context) carry it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagCount {
@@ -37,8 +47,9 @@ pub struct TagCount {
     pub count: u64,
 }
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
+/// The schema as of version 3; [`migrate`] brings it up to date.
 const SCHEMA: &str = "
 CREATE TABLE images (
     id        INTEGER PRIMARY KEY,
@@ -88,20 +99,14 @@ impl Database {
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         match version {
             0 => {
-                conn.execute_batch(SCHEMA)?;
-                conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+                let tx = conn.unchecked_transaction()?;
+                tx.execute_batch(SCHEMA)?;
+                migrate(&tx, 3, root.as_deref())?;
+                tx.commit()?;
             }
             1..SCHEMA_VERSION => {
                 let tx = conn.unchecked_transaction()?;
-                if version < 2 {
-                    lowercase_tags(&tx)?;
-                }
-                if version < 3
-                    && let Some(root) = &root
-                {
-                    relativize_paths(&tx, root)?;
-                }
-                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+                migrate(&tx, version, root.as_deref())?;
                 tx.commit()?;
             }
             SCHEMA_VERSION => {}
@@ -202,6 +207,62 @@ impl Database {
         Ok(stmt
             .query_map(params_from_iter(params), |r| self.row_to_image(r))?
             .collect::<rusqlite::Result<_>>()?)
+    }
+
+    // ----------------------------------------------------------- similarity
+
+    /// Stores an image's fingerprint (see [`crate::similar`]).
+    pub fn set_fingerprint(&self, image: ImageId, print: &Fingerprint) -> Result<()> {
+        self.conn.execute(
+            "UPDATE images SET hash = ?2, width = ?3, height = ?4 WHERE id = ?1",
+            params![image.0, print.hash as i64, print.width, print.height],
+        )?;
+        Ok(())
+    }
+
+    pub fn fingerprint(&self, image: ImageId) -> Result<Option<Fingerprint>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT hash, width, height FROM images WHERE id = ?1 AND hash IS NOT NULL",
+                [image.0],
+                row_to_fingerprint,
+            )
+            .optional()?)
+    }
+
+    /// Images whose fingerprint hasn't been computed yet, oldest first.
+    pub fn images_without_fingerprint(&self) -> Result<Vec<Image>> {
+        let mut stmt = self.conn.prepare("SELECT id, path FROM images WHERE hash IS NULL ORDER BY id")?;
+        Ok(stmt.query_map([], |r| self.row_to_image(r))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Images whose hash is at most `max_distance` bits from `hash`, closest
+    /// first, leaving out `exclude` (the image being compared, if it's in
+    /// the library). Images without a fingerprint aren't considered.
+    pub fn similar_images(
+        &self,
+        hash: u64,
+        max_distance: u32,
+        exclude: Option<ImageId>,
+    ) -> Result<Vec<SimilarImage>> {
+        let mut stmt =
+            self.conn.prepare("SELECT id, path, hash, width, height FROM images WHERE hash IS NOT NULL")?;
+        let mut found = Vec::new();
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let id = ImageId(row.get(0)?);
+            let other = row.get::<_, i64>(2)? as u64;
+            let distance = similar::distance(hash, other);
+            if distance > max_distance || Some(id) == exclude {
+                continue;
+            }
+            let image = Image { id, path: self.resolve_stored(row.get(1)?) };
+            let fingerprint = Fingerprint { hash: other, width: row.get(3)?, height: row.get(4)? };
+            found.push(SimilarImage { image, fingerprint, distance });
+        }
+        found.sort_by_key(|s| (s.distance, s.image.id));
+        Ok(found)
     }
 
     // ------------------------------------------------------------------ tags
@@ -323,6 +384,29 @@ impl Database {
 }
 
 // -------------------------------------------------------------------- helpers
+
+/// Upgrades a database at schema `from` to [`SCHEMA_VERSION`], inside the
+/// caller's transaction.
+fn migrate(conn: &Connection, from: i64, root: Option<&Path>) -> Result<()> {
+    if from < 2 {
+        lowercase_tags(conn)?;
+    }
+    if from < 3
+        && let Some(root) = root
+    {
+        relativize_paths(conn, root)?;
+    }
+    if from < 4 {
+        // Filled in later (see `similar`): computing them needs the files.
+        conn.execute_batch(
+            "ALTER TABLE images ADD COLUMN hash INTEGER;
+             ALTER TABLE images ADD COLUMN width INTEGER;
+             ALTER TABLE images ADD COLUMN height INTEGER;",
+        )?;
+    }
+    conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    Ok(())
+}
 
 /// Subquery yielding `image_id`s that carry all `n` tags. Expects `n` tag-id
 /// parameters followed by `n` itself.
@@ -456,6 +540,10 @@ fn delete_orphan_tags(conn: &Connection) -> Result<()> {
 
 fn row_to_tag(r: &rusqlite::Row) -> rusqlite::Result<Tag> {
     Ok(Tag { id: TagId(r.get(0)?), name: r.get(1)? })
+}
+
+fn row_to_fingerprint(r: &rusqlite::Row) -> rusqlite::Result<Fingerprint> {
+    Ok(Fingerprint { hash: r.get::<_, i64>(0)? as u64, width: r.get(1)?, height: r.get(2)? })
 }
 
 fn row_to_tag_count(r: &rusqlite::Row) -> rusqlite::Result<TagCount> {
@@ -662,6 +750,47 @@ mod tests {
             .unwrap();
         assert_eq!(stored, ["pics/a.jpg", "/other/b.jpg"]);
         assert_eq!(db.image(ImageId(1)).unwrap().unwrap().path, PathBuf::from(inside));
+    }
+
+    #[test]
+    fn similar_images_are_found_by_hash_distance() {
+        let mut db = db();
+        let ids: Vec<ImageId> = db.images_with_tags(&[]).unwrap().iter().map(|i| i.id).collect();
+        let print = |hash| Fingerprint { hash, width: 10, height: 20 };
+        db.set_fingerprint(ids[0], &print(0)).unwrap();
+        db.set_fingerprint(ids[1], &print(0b111)).unwrap();
+        db.set_fingerprint(ids[2], &print(u64::MAX)).unwrap();
+        // ids[3] has no fingerprint.
+        assert_eq!(db.fingerprint(ids[1]).unwrap(), Some(print(0b111)));
+        assert_eq!(db.fingerprint(ids[3]).unwrap(), None);
+        assert_eq!(db.images_without_fingerprint().unwrap().iter().map(|i| i.id).collect::<Vec<_>>(), [ids[3]]);
+
+        let found = db.similar_images(0b1, 10, None).unwrap();
+        let found: Vec<_> = found.iter().map(|s| (s.image.id, s.distance)).collect();
+        assert_eq!(found, [(ids[0], 1), (ids[1], 2)]);
+        let found = db.similar_images(0, 10, Some(ids[0])).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].fingerprint, print(0b111));
+
+        // A new path starts without one; re-adding keeps it.
+        db.add_image(Path::new("/p/cat1.jpg"), &["cat"]).unwrap();
+        assert!(db.fingerprint(ids[0]).unwrap().is_some());
+    }
+
+    #[test]
+    fn migration_adds_fingerprint_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("old.db");
+        {
+            let conn = Connection::open(&file).unwrap();
+            conn.execute_batch(SCHEMA).unwrap();
+            conn.pragma_update(None, "user_version", 3).unwrap();
+            conn.execute("INSERT INTO images (id, path) VALUES (1, 'a.jpg')", []).unwrap();
+        }
+        let db = Database::open(&file).unwrap();
+        assert_eq!(db.images_without_fingerprint().unwrap().len(), 1);
+        db.set_fingerprint(ImageId(1), &Fingerprint { hash: u64::MAX, width: 1, height: 2 }).unwrap();
+        assert_eq!(db.fingerprint(ImageId(1)).unwrap().unwrap().hash, u64::MAX);
     }
 
     #[test]

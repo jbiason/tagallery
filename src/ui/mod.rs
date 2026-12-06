@@ -5,6 +5,7 @@ mod fonts;
 mod grid;
 mod loader;
 mod sidebar;
+mod similar;
 mod tag_dialog;
 mod tag_tools;
 mod thumbnails;
@@ -23,7 +24,8 @@ use tagallery::library::{IMAGE_EXTENSIONS, Library, Removal, ScanCandidate};
 use tagallery::tag_editor::TagEditor;
 
 use sidebar::Sidebar;
-use tag_dialog::{Outcome, TagDialog};
+use similar::{Fingerprinter, SimilarDialog, SimilarSearch};
+use tag_dialog::{Env, Outcome, TagDialog};
 use tag_tools::{ToolDialog, ToolKind};
 use thumbnails::ThumbnailCache;
 use viewer::Viewer;
@@ -53,6 +55,7 @@ impl AddQueue {
         let editor = TagEditor::new(current.tags.clone().unwrap_or_default());
         let mut dialog = TagDialog::new(title, editor, true);
         dialog.deletable = true;
+        dialog.similar = Some(SimilarSearch::new(current.path.clone(), None, false));
         Self { dialog, current, rest, total, added, deleted }
     }
 
@@ -85,6 +88,45 @@ struct PendingDelete {
     path: PathBuf,
     reason: String,
     from: DeleteFrom,
+}
+
+/// Background computation of the fingerprints missing from the library
+/// (images added by older versions).
+struct Indexer {
+    /// (done, total, failed) every so often; disconnects when finished.
+    progress: Receiver<(usize, usize, usize)>,
+    last: (usize, usize, usize),
+}
+
+impl Indexer {
+    /// How many images are indexed between progress reports.
+    const REPORT_EVERY: usize = 20;
+
+    fn start(ctx: &egui::Context, db_path: &Path) -> Self {
+        let (tx, progress) = mpsc::channel();
+        let db_path = db_path.to_path_buf();
+        let ctx = ctx.clone();
+        let _ = thread::Builder::new().name("indexer".into()).spawn(move || {
+            let Ok(mut library) = Library::open(&db_path) else { return };
+            let Ok(todo) = library.db().images_without_fingerprint() else { return };
+            let total = todo.len();
+            let mut failed = 0;
+            for (n, image) in todo.iter().enumerate() {
+                if library.index(image).is_err() {
+                    failed += 1;
+                }
+                let done = n + 1;
+                if (done % Self::REPORT_EVERY == 0 || done == total) && tx.send((done, total, failed)).is_err() {
+                    return; // the library was closed
+                }
+                if done % Self::REPORT_EVERY == 0 {
+                    ctx.request_repaint();
+                }
+            }
+            ctx.request_repaint();
+        });
+        Self { progress, last: (0, 0, 0) }
+    }
 }
 
 /// What the native file dialog returned (`None`: cancelled).
@@ -154,6 +196,10 @@ pub struct App {
     title: String,
     /// "Add vault…" was clicked; [`Root`] picks the folder and switches.
     add_vault: bool,
+    fingerprints: Fingerprinter,
+    /// The full view's "Similar images" dialog.
+    similar: Option<SimilarDialog>,
+    indexer: Option<Indexer>,
     confirm_delete: Option<PendingDelete>,
 }
 
@@ -161,7 +207,6 @@ impl App {
     fn new(ctx: &egui::Context, db_path: PathBuf, library: Library) -> anyhow::Result<Self> {
         Ok(Self {
             ctx: ctx.clone(),
-            db_path,
             gallery: Gallery::new(library.db())?,
             library,
             thumbs: ThumbnailCache::new(ctx),
@@ -180,7 +225,11 @@ impl App {
             status: None,
             title: APP_TITLE.to_owned(),
             add_vault: false,
+            fingerprints: Fingerprinter::new(ctx),
+            similar: None,
+            indexer: Some(Indexer::start(ctx, &db_path)),
             confirm_delete: None,
+            db_path,
         })
     }
 
@@ -189,7 +238,33 @@ impl App {
             || self.editing.is_some()
             || self.tool.is_some()
             || self.folder.is_some()
+            || self.similar.is_some()
             || self.confirm_delete.is_some()
+    }
+
+    /// Picks up the indexer's progress; reports when it's done.
+    fn poll_indexer(&mut self) {
+        let Some(indexer) = &mut self.indexer else { return };
+        loop {
+            match indexer.progress.try_recv() {
+                Ok(progress) => indexer.last = progress,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => break,
+            }
+        }
+        let (done, total, failed) = indexer.last;
+        self.indexer = None;
+        if total > 0 && self.status.is_none() {
+            let mut status = format!("Indexed {} image(s) for similarity search.", done - failed);
+            if failed > 0 {
+                status.push_str(&format!(" {failed} couldn't be read."));
+            }
+            self.status = Some(status);
+        }
+    }
+
+    fn indexing(&self) -> bool {
+        self.indexer.is_some()
     }
 
     fn report<T>(&mut self, result: tagallery::Result<T>) -> Option<T> {
@@ -467,6 +542,12 @@ impl App {
             ui.horizontal(|ui| {
                 let n = self.gallery.images().len();
                 ui.label(format!("{n} image{}", if n == 1 { "" } else { "s" }));
+                if let Some(Indexer { last: (done, total, _), .. }) = &self.indexer
+                    && *total > 0
+                {
+                    ui.separator();
+                    ui.weak(format!("Indexing for similarity search: {done}/{total}"));
+                }
                 if let Some(status) = &self.status {
                     ui.separator();
                     ui.label(status);
@@ -562,6 +643,12 @@ impl App {
             let path = image.path.clone();
             self.delete(path, Removal::Trash, DeleteFrom::FullView);
         }
+        if pressed(Key::S)
+            && let Some(image) = self.gallery.selected()
+        {
+            ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
+            self.similar = Some(SimilarDialog::new(image.path.clone(), image.id));
+        }
         if pressed(Key::Escape) {
             self.close_full_view();
         }
@@ -588,6 +675,7 @@ impl App {
         if !warnings.is_empty() {
             status.push_str(&format!(" Warning: {}", warnings.join("; ")));
         }
+        self.fingerprints.forget(&path);
         match from {
             DeleteFrom::FullView => {
                 self.status = Some(status);
@@ -640,6 +728,30 @@ impl App {
         }
     }
 
+    fn similar_ui(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = &mut self.similar else { return };
+        let images = self.gallery.images();
+        let in_gallery = |id| images.iter().any(|i| i.id == id);
+        let shown = dialog.show(
+            ctx,
+            self.library.db(),
+            &mut self.fingerprints,
+            &mut self.thumbs,
+            self.indexer.is_some(),
+            in_gallery,
+        );
+        match shown {
+            similar::Outcome::Pending => {}
+            similar::Outcome::Close => self.similar = None,
+            similar::Outcome::Open(id) => {
+                if let Some(index) = self.gallery.images().iter().position(|i| i.id == id) {
+                    self.gallery.open(index);
+                }
+                self.similar = None;
+            }
+        }
+    }
+
     fn close_full_view(&mut self) {
         self.last_viewed = self.gallery.selected_index();
         self.reveal = true;
@@ -670,7 +782,7 @@ impl App {
         painter.text(
             bar.right_center() - egui::vec2(12.0, 0.0),
             egui::Align2::RIGHT_CENTER,
-            "← → navigate · E edit tags · Del delete · Ctrl+C copy · F11 fullscreen · Esc back",
+            "← → navigate · E edit tags · S similar · Del delete · Ctrl+C copy · F11 fullscreen · Esc back",
             font,
             egui::Color32::GRAY,
         );
@@ -739,17 +851,23 @@ impl App {
         self.editing = Some(EditTags { image: image.id, path: image.path, dialog });
     }
 
+    /// What the tag dialogs read from and draw with.
+    fn env(&mut self) -> Env<'_> {
+        let indexing = self.indexing();
+        Env {
+            db: self.library.db(),
+            viewer: &mut self.viewer,
+            thumbs: &mut self.thumbs,
+            fingerprints: &mut self.fingerprints,
+            indexing,
+        }
+    }
+
     fn editing_ui(&mut self, ctx: &egui::Context) {
+        let Some(mut edit) = self.editing.take() else { return };
+        let shown = edit.dialog.show(ctx, &edit.path, true, None, self.env());
+        self.editing = Some(edit);
         let Some(edit) = &mut self.editing else { return };
-        let shown = edit.dialog.show(
-            ctx,
-            &edit.path,
-            true,
-            None,
-            self.library.db(),
-            &mut self.viewer,
-            &mut self.thumbs,
-        );
         match shown {
             Outcome::Pending => return,
             Outcome::Save => {
@@ -778,17 +896,11 @@ impl App {
         if self.confirm_delete.is_some() {
             return; // the confirmation is about this dialog's image
         }
+        let Some(mut queue) = self.adding.take() else { return };
+        let next = queue.rest.front().map(|c| c.path.clone());
+        let shown = queue.dialog.show(ctx, &queue.current.path, false, next.as_deref(), self.env());
+        self.adding = Some(queue);
         let Some(queue) = &mut self.adding else { return };
-        let next = queue.rest.front().map(|c| c.path.as_path());
-        let shown = queue.dialog.show(
-            ctx,
-            &queue.current.path,
-            false,
-            next,
-            self.library.db(),
-            &mut self.viewer,
-            &mut self.thumbs,
-        );
         match shown {
             Outcome::Pending => return,
             Outcome::Save => {
@@ -837,8 +949,10 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.thumbs.begin_frame(&ctx);
         self.viewer.begin_frame(&ctx);
+        self.fingerprints.begin_frame();
         self.poll_picker();
         self.poll_scan();
+        self.poll_indexer();
 
         if self.gallery.selected().is_some() {
             self.full_view_ui(ui);
@@ -848,6 +962,7 @@ impl eframe::App for App {
 
         self.adding_ui(&ctx);
         self.editing_ui(&ctx);
+        self.similar_ui(&ctx);
         self.confirm_delete_ui(&ctx);
         self.update_title(&ctx);
         self.tool_ui(&ctx);

@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::db::{Database, Image, ImageId, Tag, TagId};
-use crate::{Error, Result, tagfile, thumbs};
+use crate::{Error, Result, similar, tagfile, thumbs};
 
 /// File extensions recognised as images (lowercase).
 pub const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff"];
@@ -102,7 +102,18 @@ impl Library {
         if let Err(e) = thumbs::create(&path) {
             self.warn(&thumbs::thumbnail_path(&path), e);
         }
+        // After the thumbnail, which it is computed from.
+        if let Err(e) = similar::fingerprint(&path).and_then(|print| self.db.set_fingerprint(id, &print)) {
+            self.warn(&path, e);
+        }
         Ok(id)
+    }
+
+    /// Computes the fingerprint (for similarity search) of an image that
+    /// doesn't have one yet, e.g. one added by an older version.
+    pub fn index(&mut self, image: &Image) -> Result<()> {
+        let print = similar::fingerprint(&image.path)?;
+        self.db.set_fingerprint(image.id, &print)
     }
 
     /// Deletes an image file, whether it's in the library or not (e.g. one
@@ -303,6 +314,16 @@ mod tests {
         assert_eq!(tag_file(&img), "cat\ncute\n");
         assert!(thumbs::thumbnail_path(&img).is_file());
         assert!(lib.take_warnings().is_empty());
+    }
+
+    #[test]
+    fn add_image_stores_fingerprint() {
+        let dir = tempfile::tempdir().unwrap();
+        let img = image_file(dir.path(), "cat.jpg");
+        let mut lib = library(dir.path());
+        let id = lib.add_image(&img, &["cat"]).unwrap();
+        let print = lib.db().fingerprint(id).unwrap().unwrap();
+        assert_eq!((print.width, print.height), (300, 200));
     }
 
     #[test]

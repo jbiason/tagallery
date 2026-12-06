@@ -21,6 +21,11 @@ rather than by digging through folders.
   tags you already use narrows as you type, matching anywhere in the name
   (names starting with the text come first). Anything else becomes a new tag
   through the "Create" entry at the top of the list.
+- **Similar images.** Adding an image warns when the library already has
+  one that looks alike (resized, re-encoded or slightly edited), with its
+  size. In full view, S lists the images similar to the open one, with their
+  sizes and tags. Libraries from older versions are indexed in the
+  background the first time they're opened.
 - **Delete.** Del deletes the image open in full view, or the one being
   added. The file and its tag file go to the desktop's trash; if the trash
   isn't available, Tagallery asks before deleting them for good.
@@ -214,6 +219,7 @@ image comes back with its tags.
 | ← / →      | Previous / next image      |
 | Home / End | First / last image         |
 | E          | Edit this image's tags     |
+| S          | Show similar images (click one to open it; S or Esc closes) |
 | Del        | Move the image to the trash |
 | Ctrl+C     | Copy the image to the clipboard |
 | F11        | Toggle fullscreen          |

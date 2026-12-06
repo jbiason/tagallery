@@ -17,6 +17,7 @@ use eframe::egui::{self, Id, Key, Modifiers, RichText};
 use tagallery::db::Database;
 use tagallery::tag_editor::{Suggestion, TagEditor};
 
+use super::similar::{Fingerprinter, SimilarSearch};
 use super::thumbnails::ThumbnailCache;
 use super::viewer::Viewer;
 
@@ -36,6 +37,23 @@ pub enum Outcome {
     Cancel,
     /// Delete the image file.
     Delete,
+}
+
+/// What the dialog reads from and draws with.
+pub struct Env<'a> {
+    pub db: &'a Database,
+    pub viewer: &'a mut Viewer,
+    pub thumbs: &'a mut ThumbnailCache,
+    pub fingerprints: &'a mut Fingerprinter,
+    /// Similarity fingerprints are still being computed for the library.
+    pub indexing: bool,
+}
+
+/// What the similar-images section needs.
+struct Similar<'a> {
+    fingerprints: &'a mut Fingerprinter,
+    thumbs: &'a mut ThumbnailCache,
+    indexing: bool,
 }
 
 fn input_id() -> Id {
@@ -67,6 +85,8 @@ pub struct TagDialog {
     pub skippable: bool,
     /// Shows a "Delete" button and takes the Delete key.
     pub deletable: bool,
+    /// Lists similar images already in the library.
+    pub similar: Option<SimilarSearch>,
     focus_requested: bool,
     /// The highlight moved by key this frame (scroll it into view).
     highlight_moved: bool,
@@ -74,23 +94,29 @@ pub struct TagDialog {
 
 impl TagDialog {
     pub fn new(title: String, editor: TagEditor, skippable: bool) -> Self {
-        Self { title, editor, skippable, deletable: false, focus_requested: false, highlight_moved: false }
+        Self {
+            title,
+            editor,
+            skippable,
+            deletable: false,
+            similar: None,
+            focus_requested: false,
+            highlight_moved: false,
+        }
     }
 
     /// `in_library`: whether `image` is already in the library (its
     /// thumbnail may then be written to disk while previewing).
     /// `next`: the image likely to be shown next, to prefetch.
-    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ctx: &egui::Context,
         image: &Path,
         in_library: bool,
         next: Option<&Path>,
-        db: &Database,
-        viewer: &mut Viewer,
-        thumbs: &mut ThumbnailCache,
+        env: Env,
     ) -> Outcome {
+        let Env { db, viewer, thumbs, fingerprints, indexing } = env;
         let mut outcome = Outcome::Pending;
         let mut copy = take_image_copy(ctx);
         let neighbours: Vec<&Path> = next.into_iter().collect();
@@ -114,7 +140,8 @@ impl TagDialog {
                 ui.vertical(|ui| {
                     ui.set_width(SIDE_WIDTH);
                     ui.set_height(window.y);
-                    if let Some(o) = self.side(ui, image, db, &mut copy) {
+                    let similar = Similar { fingerprints: &mut *fingerprints, thumbs: &mut *thumbs, indexing };
+                    if let Some(o) = self.side(ui, image, db, similar, &mut copy) {
                         outcome = o;
                     }
                 });
@@ -134,14 +161,29 @@ impl TagDialog {
         outcome
     }
 
-    /// Title, tags, input, suggestions and buttons (pinned to the bottom).
-    fn side(&mut self, ui: &mut egui::Ui, image: &Path, db: &Database, copy: &mut bool) -> Option<Outcome> {
+    /// Title, similar images, tags, input, suggestions and buttons (pinned
+    /// to the bottom).
+    fn side(
+        &mut self,
+        ui: &mut egui::Ui,
+        image: &Path,
+        db: &Database,
+        similar: Similar,
+        copy: &mut bool,
+    ) -> Option<Outcome> {
+        let Similar { fingerprints, thumbs, indexing } = similar;
         let mut outcome = None;
         ui.heading(&self.title);
         let name = image.file_name().unwrap_or_default().to_string_lossy();
         ui.add(egui::Label::new(RichText::new(name).strong()).truncate())
             .on_hover_text(image.display().to_string());
+        if let Some((w, h)) = self.similar.as_ref().and_then(SimilarSearch::dimensions) {
+            ui.weak(format!("{w} × {h}"));
+        }
         ui.add_space(8.0);
+        if let Some(search) = &mut self.similar {
+            search.compact_ui(ui, db, fingerprints, thumbs, indexing);
+        }
 
         self.chips(ui);
         ui.add_space(4.0);
@@ -178,6 +220,7 @@ impl TagDialog {
                 }
             });
             ui.separator();
+
             // The rest of the column, top-down, for the suggestion list.
             ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
                 egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.suggestions(ui));
