@@ -26,6 +26,7 @@ use tagallery::add_queue::{AddQueue, Handled};
 use tagallery::background::{FolderScan, IndexProgress, Indexer, ScanOutcome};
 use tagallery::db::ImageId;
 use tagallery::gallery::Gallery;
+use tagallery::picture;
 use tagallery::library::{IMAGE_EXTENSIONS, Library, Removal, ScanCandidate};
 use tagallery::tag_editor::TagEditor;
 use tagallery::workers::Notify;
@@ -147,6 +148,9 @@ pub struct App {
     last_dir: Option<PathBuf>,
     /// Tag names of the image open in full view (cached per image).
     open_tags: Option<(ImageId, Vec<String>)>,
+    /// Dimensions and file size of the image open in full view (cached per
+    /// file), for the info bar.
+    open_summary: Option<(PathBuf, String)>,
     /// Grid index of the highlighted image: the last one viewed in full, or
     /// the one picked with the arrow keys.
     last_viewed: Option<usize>,
@@ -182,6 +186,7 @@ impl App {
             scan: None,
             last_dir: None,
             open_tags: None,
+            open_summary: None,
             last_viewed: None,
             reveal: false,
             status: None,
@@ -715,9 +720,15 @@ impl App {
         }
         ui.ctx().request_repaint_after_secs(OVERLAY_SECONDS - idle + 0.05);
 
-        let image = &self.gallery.images()[index];
-        let name = image.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let path = self.gallery.images()[index].path.clone();
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let total = self.gallery.images().len();
+        if self.open_summary.as_ref().is_none_or(|(cached, _)| *cached != path) {
+            let summary = picture::summary(&path);
+            self.open_summary = Some((path, summary));
+        }
+        let summary = &self.open_summary.as_ref().expect("just set").1;
+        let name = if summary.is_empty() { name } else { format!("{name} ({summary})") };
 
         let rect = ui.max_rect();
         let bar = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - overlay_bar_height(ui)), rect.max);

@@ -77,7 +77,7 @@ pub fn fingerprint_with_thumbnail(path: &Path, thumbnail: &DynamicImage) -> Resu
 /// Animations get one hash per sampled frame; anything else the hash of
 /// its thumbnail, from `still`.
 fn build(path: &Path, still: impl FnOnce() -> Result<u64>) -> Result<Fingerprint> {
-    let (width, height) = dimensions(path)?;
+    let (width, height) = picture::dimensions(path)?;
     let mut hashes = animation_hashes(path)?;
     if hashes.len() < 2 {
         hashes = vec![still()?];
@@ -144,22 +144,6 @@ fn dhash(image: &DynamicImage) -> u64 {
         }
     }
     hash
-}
-
-/// Width and height from the file's header, swapped for EXIF orientations
-/// that rotate by 90°. The pixels aren't decoded.
-fn dimensions(path: &Path) -> Result<(u32, u32)> {
-    use image::ImageDecoder;
-    let mut decoder = image::ImageReader::open(path)?.with_guessed_format()?.into_decoder()?;
-    let (width, height) = decoder.dimensions();
-    let rotated = matches!(
-        decoder.orientation()?,
-        image::metadata::Orientation::Rotate90
-            | image::metadata::Orientation::Rotate270
-            | image::metadata::Orientation::Rotate90FlipH
-            | image::metadata::Orientation::Rotate270FlipH
-    );
-    Ok(if rotated { (height, width) } else { (width, height) })
 }
 
 #[cfg(test)]

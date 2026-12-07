@@ -123,12 +123,69 @@ fn fit(frame: Frame, max_side: u32) -> Frame {
     Frame { image: image::imageops::resize(&frame.image, nw, nh, FilterType::CatmullRom), ..frame }
 }
 
+/// Width and height from the file's header, swapped for EXIF orientations
+/// that rotate by 90°. The pixels aren't decoded.
+pub fn dimensions(path: &Path) -> Result<(u32, u32)> {
+    let mut decoder = image::ImageReader::open(path)?.with_guessed_format()?.into_decoder()?;
+    let (width, height) = decoder.dimensions();
+    let rotated = matches!(
+        decoder.orientation()?,
+        image::metadata::Orientation::Rotate90
+            | image::metadata::Orientation::Rotate270
+            | image::metadata::Orientation::Rotate90FlipH
+            | image::metadata::Orientation::Rotate270FlipH
+    );
+    Ok(if rotated { (height, width) } else { (width, height) })
+}
+
+/// What the viewer shows next to the file name: dimensions and file size,
+/// as in "1920×1080, 245 KB". Either part is left out if it can't be read.
+pub fn summary(path: &Path) -> String {
+    let dimensions = dimensions(path).ok().map(|(w, h)| format!("{w}×{h}"));
+    let size = std::fs::metadata(path).ok().map(|m| file_size(m.len()));
+    dimensions.into_iter().chain(size).collect::<Vec<_>>().join(", ")
+}
+
+/// A file size in bytes, KB, MB or GB (of 1024).
+pub fn file_size(bytes: u64) -> String {
+    const UNITS: [&str; 3] = ["KB", "MB", "GB"];
+    if bytes < 1024 {
+        return format!("{bytes} bytes");
+    }
+    let mut size = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    while size >= 1024.0 && unit < UNITS.len() - 1 {
+        size /= 1024.0;
+        unit += 1;
+    }
+    // Whole kilobytes; one decimal for the larger units.
+    if unit == 0 { format!("{} KB", size.round()) } else { format!("{size:.1} {}", UNITS[unit]) }
+}
+
 #[cfg(test)]
 mod tests {
     use image::codecs::gif::GifEncoder;
     use image::{Delay, Rgba};
 
     use super::*;
+
+    #[test]
+    fn file_sizes_read_naturally() {
+        assert_eq!(file_size(512), "512 bytes");
+        assert_eq!(file_size(32 * 1024 + 100), "32 KB");
+        assert_eq!(file_size(1536 * 1024), "1.5 MB");
+        assert_eq!(file_size(3 * 1024 * 1024 * 1024), "3.0 GB");
+    }
+
+    #[test]
+    fn summary_has_dimensions_and_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("small.png");
+        RgbaImage::new(12, 23).save(&path).unwrap();
+        let size = std::fs::metadata(&path).unwrap().len();
+        assert_eq!(summary(&path), format!("12×23, {}", file_size(size)));
+        assert_eq!(summary(&dir.path().join("missing.png")), "");
+    }
 
     #[test]
     fn plays_frames_in_a_loop() {
