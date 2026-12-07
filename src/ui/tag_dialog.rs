@@ -148,6 +148,14 @@ impl TagDialog {
         {
             outcome = Outcome::Delete;
         }
+        // Ctrl+Enter saves wherever the focus is (say, after a chip was
+        // clicked away), taking whatever is highlighted along with it. Taken
+        // before the dialog is drawn so a focused button doesn't see the
+        // Enter as a click.
+        if self.compare.is_none() && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter)) {
+            self.editor.commit();
+            outcome = Outcome::Save;
+        }
         // Esc closes the comparison first. Handled here, before any modal
         // is shown, so this dialog doesn't take it as its own.
         if self.compare.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
@@ -225,9 +233,7 @@ impl TagDialog {
 
         self.chips(ui);
         ui.add_space(4.0);
-        if let Some(o) = self.input(ui, db) {
-            outcome = Some(o);
-        }
+        self.input(ui, db);
 
         ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
             if self.deletable {
@@ -314,16 +320,10 @@ impl TagDialog {
 
     /// The text field. Navigation keys are consumed *before* the TextEdit
     /// sees them so it keeps focus and doesn't move the cursor.
-    fn input(&mut self, ui: &mut egui::Ui, db: &Database) -> Option<Outcome> {
+    fn input(&mut self, ui: &mut egui::Ui, db: &Database) {
         let id = input_id();
-        let mut outcome = None;
         if ui.memory(|m| m.has_focus(id)) {
             ui.input_mut(|i| {
-                if i.consume_key(Modifiers::COMMAND, Key::Enter) {
-                    // Take whatever is highlighted along with the save.
-                    self.editor.commit();
-                    outcome = Some(Outcome::Save);
-                }
                 if i.consume_key(Modifiers::NONE, Key::Enter) {
                     self.editor.commit();
                 }
@@ -356,7 +356,6 @@ impl TagDialog {
         if let Err(e) = self.editor.refresh(db) {
             ui.colored_label(ui.visuals().error_fg_color, e.to_string());
         }
-        outcome
     }
 
     fn suggestions(&mut self, ui: &mut egui::Ui) {
