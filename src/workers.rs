@@ -47,13 +47,17 @@ impl<J: Clone + Send + 'static, R: Send + 'static> Loader<J, R> {
         work: impl Fn(&J) -> R + Send + Sync + 'static,
     ) -> Self {
         let shared = Arc::new(Shared {
-            queue: Mutex::new(Queue { stack: Vec::new(), shutdown: false }),
+            queue: Mutex::new(Queue {
+                stack: Vec::new(),
+                shutdown: false,
+            }),
             wakeup: Condvar::new(),
         });
         let (tx, results) = mpsc::channel();
         let work = Arc::new(work);
         for n in 0..workers.max(1) {
-            let (shared, tx, notify, work) = (shared.clone(), tx.clone(), notify.clone(), work.clone());
+            let (shared, tx, notify, work) =
+                (shared.clone(), tx.clone(), notify.clone(), work.clone());
             thread::Builder::new()
                 .name(format!("{name}-{n}"))
                 .spawn(move || {
@@ -116,7 +120,12 @@ mod tests {
     fn runs_jobs_and_notifies() {
         let count = Arc::new(Mutex::new(0));
         let notified = count.clone();
-        let loader = Loader::new(Arc::new(move || *notified.lock().unwrap() += 1), "test", 2, |n: &u32| n * 2);
+        let loader = Loader::new(
+            Arc::new(move || *notified.lock().unwrap() += 1),
+            "test",
+            2,
+            |n: &u32| n * 2,
+        );
         for n in 1..=3 {
             loader.request(n);
         }

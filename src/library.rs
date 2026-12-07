@@ -133,7 +133,11 @@ impl Library {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let db = Database::open(path)?;
         let root = db.root().expect("file databases have a root").to_path_buf();
-        Ok(Self { db, root, warnings: Vec::new() })
+        Ok(Self {
+            db,
+            root,
+            warnings: Vec::new(),
+        })
     }
 
     /// The folder images must be in (or below): the database file's
@@ -150,7 +154,10 @@ impl Library {
             _ => e.into(),
         })?;
         if !resolved.starts_with(&self.root) {
-            return Err(Error::OutsideLibrary { path: path.to_path_buf(), root: self.root.clone() });
+            return Err(Error::OutsideLibrary {
+                path: path.to_path_buf(),
+                root: self.root.clone(),
+            });
         }
         Ok(resolved)
     }
@@ -174,13 +181,21 @@ impl Library {
 
     /// [`Library::add_image`], using the thumbnail and fingerprint in
     /// `prepared` instead of computing them.
-    pub fn add_prepared(&mut self, path: &Path, tags: &[&str], prepared: Prepared) -> Result<ImageId> {
+    pub fn add_prepared(
+        &mut self,
+        path: &Path,
+        tags: &[&str],
+        prepared: Prepared,
+    ) -> Result<ImageId> {
         let path = self.resolve(path)?;
         if !path.is_file() {
             return Err(Error::NotAFile(path));
         }
         let id = self.db.add_image(&path, tags)?;
-        self.sync_tag_file(&Image { id, path: path.clone() });
+        self.sync_tag_file(&Image {
+            id,
+            path: path.clone(),
+        });
         let thumbnail = match &prepared.thumbnail {
             Some(thumb) => thumbs::save(thumb, &path),
             None => thumbs::create(&path),
@@ -243,8 +258,17 @@ impl Library {
     /// can't be removed, nothing changes (with [`Removal::Trash`] the error
     /// is then [`Error::Trash`]). `prepared` is as for
     /// [`Library::add_prepared`].
-    pub fn replace(&mut self, existing: ImageId, incoming: &Path, how: Removal, prepared: Prepared) -> Result<ImageId> {
-        let image = self.db.image(existing)?.ok_or(Error::UnknownImage(existing))?;
+    pub fn replace(
+        &mut self,
+        existing: ImageId,
+        incoming: &Path,
+        how: Removal,
+        prepared: Prepared,
+    ) -> Result<ImageId> {
+        let image = self
+            .db
+            .image(existing)?
+            .ok_or(Error::UnknownImage(existing))?;
         let incoming = self.resolve(incoming)?;
         if !incoming.is_file() {
             return Err(Error::NotAFile(incoming));
@@ -252,7 +276,12 @@ impl Library {
         if incoming == image.path {
             return Err(Error::SameImage(incoming));
         }
-        let tags: Vec<String> = self.db.tags_of(existing)?.into_iter().map(|t| t.name).collect();
+        let tags: Vec<String> = self
+            .db
+            .tags_of(existing)?
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
         self.delete(&image.path, how)?;
         let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
         self.add_prepared(&incoming, &tags, prepared)
@@ -356,7 +385,9 @@ impl Library {
                 // Linked files count when they lead inside the root (and are
                 // found under their real path); linked directories are never
                 // descended into, which also avoids loops.
-                let Ok(target) = self.resolve(&path) else { continue };
+                let Ok(target) = self.resolve(&path) else {
+                    continue;
+                };
                 if target.is_file() && is_image(&target) {
                     found.push(target);
                 }
@@ -388,8 +419,10 @@ impl Library {
 
 fn remove_file(path: &Path, how: Removal) -> Result<()> {
     match how {
-        Removal::Trash => trash::delete(path)
-            .map_err(|e| Error::Trash { path: path.to_path_buf(), reason: e.to_string() }),
+        Removal::Trash => trash::delete(path).map_err(|e| Error::Trash {
+            path: path.to_path_buf(),
+            reason: e.to_string(),
+        }),
         Removal::Permanent => Ok(fs::remove_file(path)?),
     }
 }
@@ -469,7 +502,10 @@ mod tests {
         lib.delete(&loose, Removal::Permanent).unwrap();
         assert!(!loose.exists());
         // A missing file is an error, unless the library still lists it.
-        assert!(matches!(lib.delete(&loose, Removal::Permanent), Err(Error::NotAFile(_))));
+        assert!(matches!(
+            lib.delete(&loose, Removal::Permanent),
+            Err(Error::NotAFile(_))
+        ));
         fs::remove_file(&kept).unwrap();
         lib.delete(&kept, Removal::Permanent).unwrap();
         assert!(lib.db().images_with_tags(&[]).unwrap().is_empty());
@@ -484,12 +520,20 @@ mod tests {
         let mut lib = library(&root);
         let old_id = lib.add_image(&old, &["cat", "cute"]).unwrap();
 
-        let new_id = lib.replace(old_id, &new, Removal::Permanent, Prepared::default()).unwrap();
+        let new_id = lib
+            .replace(old_id, &new, Removal::Permanent, Prepared::default())
+            .unwrap();
         assert!(!old.exists());
         assert!(!tagfile::tag_file_path(&old).exists());
         assert!(!thumbs::thumbnail_path(&old).exists());
         assert!(lib.db().image_by_path(&old).unwrap().is_none());
-        let names: Vec<_> = lib.db().tags_of(new_id).unwrap().into_iter().map(|t| t.name).collect();
+        let names: Vec<_> = lib
+            .db()
+            .tags_of(new_id)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
         assert_eq!(names, ["cat", "cute"]);
         assert_eq!(tag_file(&new), "cat\ncute\n");
         assert!(thumbs::thumbnail_path(&new).is_file());
@@ -497,18 +541,40 @@ mod tests {
         assert!(lib.take_warnings().is_empty());
 
         // Nothing happens for a missing file or the image itself.
-        assert!(matches!(lib.replace(new_id, &root.join("gone.png"), Removal::Permanent, Prepared::default()), Err(Error::NotAFile(_))));
-        assert!(matches!(lib.replace(new_id, &new, Removal::Permanent, Prepared::default()), Err(Error::SameImage(_))));
+        assert!(matches!(
+            lib.replace(
+                new_id,
+                &root.join("gone.png"),
+                Removal::Permanent,
+                Prepared::default()
+            ),
+            Err(Error::NotAFile(_))
+        ));
+        assert!(matches!(
+            lib.replace(new_id, &new, Removal::Permanent, Prepared::default()),
+            Err(Error::SameImage(_))
+        ));
         assert!(new.exists() && lib.db().image(new_id).unwrap().is_some());
         let other = image_file(&root, "other.png");
-        assert!(matches!(lib.replace(ImageId(9999), &other, Removal::Permanent, Prepared::default()), Err(Error::UnknownImage(_))));
+        assert!(matches!(
+            lib.replace(
+                ImageId(9999),
+                &other,
+                Removal::Permanent,
+                Prepared::default()
+            ),
+            Err(Error::UnknownImage(_))
+        ));
     }
 
     #[test]
     fn add_image_rejects_missing_files() {
         let dir = tempfile::tempdir().unwrap();
         let mut lib = library(dir.path());
-        assert!(matches!(lib.add_image(&dir.path().join("nope.png"), &[]), Err(Error::NotAFile(_))));
+        assert!(matches!(
+            lib.add_image(&dir.path().join("nope.png"), &[]),
+            Err(Error::NotAFile(_))
+        ));
     }
 
     #[test]
@@ -517,9 +583,16 @@ mod tests {
         let img = image_file(dir.path(), "a.png");
         let mut lib = library(dir.path());
         // Deliberately not what the image would give, to tell them apart.
-        let print = Fingerprint { hashes: vec![42], width: 7, height: 5 };
+        let print = Fingerprint {
+            hashes: vec![42],
+            width: 7,
+            height: 5,
+        };
         let thumbnail = DynamicImage::ImageRgb8(image::RgbImage::new(3, 2));
-        let prepared = Prepared { fingerprint: Some(print.clone()), thumbnail: Some(thumbnail) };
+        let prepared = Prepared {
+            fingerprint: Some(print.clone()),
+            thumbnail: Some(thumbnail),
+        };
 
         let id = lib.add_prepared(&img, &["x"], prepared).unwrap();
         assert_eq!(lib.db().fingerprint(id).unwrap(), Some(print));
@@ -531,10 +604,19 @@ mod tests {
     #[test]
     fn removal_messages_name_the_files() {
         let (a, b) = (Path::new("/lib/a.png"), Path::new("/lib/b.png"));
-        assert_eq!(Removal::Trash.deleted_message(a), "Moved a.png to the trash.");
+        assert_eq!(
+            Removal::Trash.deleted_message(a),
+            "Moved a.png to the trash."
+        );
         assert_eq!(Removal::Permanent.deleted_message(a), "Deleted a.png.");
-        assert_eq!(Removal::Trash.replaced_message(Some(a), b), "Replaced a.png (now in the trash) with b.png.");
-        assert_eq!(Removal::Permanent.replaced_message(None, b), "Added b.png in place of the library's similar image.");
+        assert_eq!(
+            Removal::Trash.replaced_message(Some(a), b),
+            "Replaced a.png (now in the trash) with b.png."
+        );
+        assert_eq!(
+            Removal::Permanent.replaced_message(None, b),
+            "Added b.png in place of the library's similar image."
+        );
     }
 
     #[test]
@@ -586,11 +668,26 @@ mod tests {
 
         let mut lib = library(root);
         lib.add_image(&known, &["k"]).unwrap();
-        let picked = [new.clone(), known.clone(), root.join("notes.txt"), root.join("gone.png"), new.clone()];
+        let picked = [
+            new.clone(),
+            known.clone(),
+            root.join("notes.txt"),
+            root.join("gone.png"),
+            new.clone(),
+        ];
         let c = lib.candidates(&picked).unwrap();
-        assert_eq!(c.candidates, [ScanCandidate { path: new, tags: Some(vec!["t".into()]) }]);
+        assert_eq!(
+            c.candidates,
+            [ScanCandidate {
+                path: new,
+                tags: Some(vec!["t".into()])
+            }]
+        );
         assert_eq!(c.known, [known]);
-        assert_eq!(c.unsupported, [root.join("notes.txt"), root.join("gone.png")]);
+        assert_eq!(
+            c.unsupported,
+            [root.join("notes.txt"), root.join("gone.png")]
+        );
     }
 
     #[test]
@@ -610,9 +707,20 @@ mod tests {
         lib.add_image(&known, &["k"]).unwrap(); // also creates .tmb_known.png
 
         let flat = lib.scan(root, false).unwrap();
-        assert_eq!(flat, [ScanCandidate { path: new.clone(), tags: Some(vec!["from".into(), "sidecar".into()]) }]);
+        assert_eq!(
+            flat,
+            [ScanCandidate {
+                path: new.clone(),
+                tags: Some(vec!["from".into(), "sidecar".into()])
+            }]
+        );
 
-        let deep: Vec<_> = lib.scan(root, true).unwrap().into_iter().map(|c| c.path).collect();
+        let deep: Vec<_> = lib
+            .scan(root, true)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.path)
+            .collect();
         assert_eq!(deep, [new, nested]);
     }
 
@@ -625,11 +733,20 @@ mod tests {
         let inside = image_file(&root, "inside.png");
         let mut lib = library(&root);
 
-        assert!(matches!(lib.add_image(&outside, &["x"]), Err(Error::OutsideLibrary { .. })));
+        assert!(matches!(
+            lib.add_image(&outside, &["x"]),
+            Err(Error::OutsideLibrary { .. })
+        ));
         // `..` is resolved before checking.
         let sneaky = root.join("..").join("outside.png");
-        assert!(matches!(lib.add_image(&sneaky, &["x"]), Err(Error::OutsideLibrary { .. })));
-        assert!(matches!(lib.scan(&outer, false), Err(Error::OutsideLibrary { .. })));
+        assert!(matches!(
+            lib.add_image(&sneaky, &["x"]),
+            Err(Error::OutsideLibrary { .. })
+        ));
+        assert!(matches!(
+            lib.scan(&outer, false),
+            Err(Error::OutsideLibrary { .. })
+        ));
 
         let c = lib.candidates(&[outside.clone(), inside.clone()]).unwrap();
         assert_eq!(c.outside, [outside]);
@@ -651,12 +768,26 @@ mod tests {
         symlink(&outer, root.join("out-dir")).unwrap();
 
         let mut lib = library(&root);
-        let found: Vec<_> = lib.scan(&root, true).unwrap().into_iter().map(|c| c.path).collect();
+        let found: Vec<_> = lib
+            .scan(&root, true)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.path)
+            .collect();
         // The inside link and the file itself are the same image, found once.
         assert_eq!(found, std::slice::from_ref(&real));
 
-        let picked = lib.candidates(&[root.join("in-link.png"), root.join("out-link.png")]).unwrap();
-        assert_eq!(picked.candidates.iter().map(|c| &c.path).collect::<Vec<_>>(), [&real]);
+        let picked = lib
+            .candidates(&[root.join("in-link.png"), root.join("out-link.png")])
+            .unwrap();
+        assert_eq!(
+            picked
+                .candidates
+                .iter()
+                .map(|c| &c.path)
+                .collect::<Vec<_>>(),
+            [&real]
+        );
         assert_eq!(picked.outside, [root.join("out-link.png")]);
     }
 }

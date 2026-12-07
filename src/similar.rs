@@ -57,7 +57,12 @@ impl Fingerprint {
 
     /// The reverse of [`Fingerprint::hashes_to_bytes`].
     pub fn hashes_from_bytes(bytes: &[u8]) -> Vec<u64> {
-        bytes.as_chunks::<8>().0.iter().map(|c| u64::from_le_bytes(*c)).collect()
+        bytes
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|c| u64::from_le_bytes(*c))
+            .collect()
     }
 }
 
@@ -82,7 +87,11 @@ fn build(path: &Path, still: impl FnOnce() -> Result<u64>) -> Result<Fingerprint
     if hashes.len() < 2 {
         hashes = vec![still()?];
     }
-    Ok(Fingerprint { hashes, width, height })
+    Ok(Fingerprint {
+        hashes,
+        width,
+        height,
+    })
 }
 
 /// Plain-words closeness for a [`Fingerprint::distance`].
@@ -108,7 +117,9 @@ pub fn size_comparison(this: &Fingerprint, other: &Fingerprint) -> &'static str 
 /// One hash per frame for up to [`MAX_HASHES`] frames, evenly spread (empty
 /// for still images).
 fn animation_hashes(path: &Path) -> Result<Vec<u64>> {
-    let Some(frames) = picture::frames(path)? else { return Ok(Vec::new()) };
+    let Some(frames) = picture::frames(path)? else {
+        return Ok(Vec::new());
+    };
     // Every frame is decoded anyway (each builds on the previous one), and
     // a hash is cheap next to that; only the hashes are kept.
     let mut all = Vec::new();
@@ -119,7 +130,9 @@ fn animation_hashes(path: &Path) -> Result<Vec<u64>> {
     if all.len() <= MAX_HASHES {
         return Ok(all);
     }
-    Ok((0..MAX_HASHES).map(|i| all[i * all.len() / MAX_HASHES]).collect())
+    Ok((0..MAX_HASHES)
+        .map(|i| all[i * all.len() / MAX_HASHES])
+        .collect())
 }
 
 /// The difference hash of the centre square of `image` (see
@@ -156,21 +169,34 @@ mod tests {
     fn a_given_thumbnail_gives_the_same_fingerprint() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("still.png");
-        RgbImage::from_fn(640, 480, |x, y| Rgb([(x % 256) as u8, (y % 256) as u8, 90])).save(&path).unwrap();
+        RgbImage::from_fn(640, 480, |x, y| Rgb([(x % 256) as u8, (y % 256) as u8, 90]))
+            .save(&path)
+            .unwrap();
         let thumbnail = thumbs::generate(&path).unwrap();
-        assert_eq!(fingerprint_with_thumbnail(&path, &thumbnail).unwrap(), fingerprint(&path).unwrap());
+        assert_eq!(
+            fingerprint_with_thumbnail(&path, &thumbnail).unwrap(),
+            fingerprint(&path).unwrap()
+        );
     }
 
     /// A horizontal gradient with a dark square, at any size.
     fn picture(width: u32, height: u32) -> RgbImage {
         RgbImage::from_fn(width, height, |x, y| {
             let shade = (x * 255 / width) as u8;
-            if x < width / 3 && y < height / 2 { Rgb([10, 10, 10]) } else { Rgb([shade, shade / 2, 255 - shade]) }
+            if x < width / 3 && y < height / 2 {
+                Rgb([10, 10, 10])
+            } else {
+                Rgb([shade, shade / 2, 255 - shade])
+            }
         })
     }
 
     fn still(hash: u64) -> Fingerprint {
-        Fingerprint { hashes: vec![hash], width: 1, height: 1 }
+        Fingerprint {
+            hashes: vec![hash],
+            width: 1,
+            height: 1,
+        }
     }
 
     #[test]
@@ -182,18 +208,35 @@ mod tests {
         let mut wider = RgbImage::from_pixel(840, 600, Rgb([30, 30, 30]));
         image::imageops::replace(&mut wider, &original, 40, 0);
         let wider = still(hash(&DynamicImage::ImageRgb8(wider)));
-        let mirrored = still(hash(&DynamicImage::ImageRgb8(image::imageops::flip_horizontal(&original))));
+        let mirrored = still(hash(&DynamicImage::ImageRgb8(
+            image::imageops::flip_horizontal(&original),
+        )));
         assert!(big.distance(&small) <= 2);
-        assert!(big.distance(&wider) <= MAX_DISTANCE, "{}", big.distance(&wider));
+        assert!(
+            big.distance(&wider) <= MAX_DISTANCE,
+            "{}",
+            big.distance(&wider)
+        );
         assert!(big.distance(&mirrored) > MAX_DISTANCE);
     }
 
     #[test]
     fn closest_pair_of_hashes_counts() {
-        let a = Fingerprint { hashes: vec![u64::MAX, 0b1], width: 1, height: 1 };
-        let b = Fingerprint { hashes: vec![0, 0xff00], width: 1, height: 1 };
+        let a = Fingerprint {
+            hashes: vec![u64::MAX, 0b1],
+            width: 1,
+            height: 1,
+        };
+        let b = Fingerprint {
+            hashes: vec![0, 0xff00],
+            width: 1,
+            height: 1,
+        };
         assert_eq!(a.distance(&b), 1);
-        assert_eq!(Fingerprint::hashes_from_bytes(&a.hashes_to_bytes()), a.hashes);
+        assert_eq!(
+            Fingerprint::hashes_from_bytes(&a.hashes_to_bytes()),
+            a.hashes
+        );
     }
 
     #[test]
@@ -213,7 +256,8 @@ mod tests {
             let path = dir.path().join(name);
             let mut encoder = GifEncoder::new(std::fs::File::create(&path).unwrap());
             for &i in order {
-                let frame = Frame::from_parts(scenes[i].clone(), 0, 0, Delay::from_numer_denom_ms(100, 1));
+                let frame =
+                    Frame::from_parts(scenes[i].clone(), 0, 0, Delay::from_numer_denom_ms(100, 1));
                 encoder.encode_frame(frame).unwrap();
             }
             drop(encoder);

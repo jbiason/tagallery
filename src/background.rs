@@ -41,26 +41,42 @@ impl Indexer {
     pub fn start(db_path: &Path, notify: Notify) -> Self {
         let (tx, progress) = mpsc::channel();
         let db_path = db_path.to_path_buf();
-        let _ = thread::Builder::new().name("indexer".into()).spawn(move || {
-            let Ok(mut library) = Library::open(&db_path) else { return };
-            let Ok(todo) = library.db().images_without_fingerprint() else { return };
-            let total = todo.len();
-            let mut failed = 0;
-            for (n, image) in todo.iter().enumerate() {
-                if library.index(image).is_err() {
-                    failed += 1;
-                }
-                let done = n + 1;
-                if done % Self::REPORT_EVERY == 0 || done == total {
-                    if tx.send(IndexProgress { done, total, failed }).is_err() {
-                        return; // nobody is listening anymore
+        let _ = thread::Builder::new()
+            .name("indexer".into())
+            .spawn(move || {
+                let Ok(mut library) = Library::open(&db_path) else {
+                    return;
+                };
+                let Ok(todo) = library.db().images_without_fingerprint() else {
+                    return;
+                };
+                let total = todo.len();
+                let mut failed = 0;
+                for (n, image) in todo.iter().enumerate() {
+                    if library.index(image).is_err() {
+                        failed += 1;
                     }
-                    notify();
+                    let done = n + 1;
+                    if done % Self::REPORT_EVERY == 0 || done == total {
+                        if tx
+                            .send(IndexProgress {
+                                done,
+                                total,
+                                failed,
+                            })
+                            .is_err()
+                        {
+                            return; // nobody is listening anymore
+                        }
+                        notify();
+                    }
                 }
-            }
-            notify(); // finished, even with nothing to do
-        });
-        Self { progress, last: IndexProgress::default() }
+                notify(); // finished, even with nothing to do
+            });
+        Self {
+            progress,
+            last: IndexProgress::default(),
+        }
     }
 
     /// The latest progress picked up by [`Indexer::poll`].
@@ -107,9 +123,15 @@ impl FolderScan {
             let outcome = match Library::open(&db_path) {
                 Ok(mut library) => {
                     let found = library.scan(&dir, recursive).map_err(|e| e.to_string());
-                    ScanOutcome { found, warnings: library.take_warnings() }
+                    ScanOutcome {
+                        found,
+                        warnings: library.take_warnings(),
+                    }
                 }
-                Err(e) => ScanOutcome { found: Err(e.to_string()), warnings: Vec::new() },
+                Err(e) => ScanOutcome {
+                    found: Err(e.to_string()),
+                    warnings: Vec::new(),
+                },
             };
             let _ = tx.send(outcome);
             notify();
@@ -126,9 +148,10 @@ impl FolderScan {
         match self.result.try_recv() {
             Ok(outcome) => Some(outcome),
             Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => {
-                Some(ScanOutcome { found: Err("the scan stopped unexpectedly".into()), warnings: Vec::new() })
-            }
+            Err(TryRecvError::Disconnected) => Some(ScanOutcome {
+                found: Err("the scan stopped unexpectedly".into()),
+                warnings: Vec::new(),
+            }),
         }
     }
 }
@@ -158,7 +181,9 @@ mod tests {
         let db_path = root.join("tagallery.db");
         let known = root.join("known.png");
         image::RgbImage::new(40, 30).save(&known).unwrap();
-        image::RgbImage::new(30, 40).save(root.join("new.png")).unwrap();
+        image::RgbImage::new(30, 40)
+            .save(root.join("new.png"))
+            .unwrap();
         {
             // An image without a fingerprint, as an older version left it.
             let mut db = crate::db::Database::open(&db_path).unwrap();
@@ -174,7 +199,14 @@ mod tests {
 
         let mut indexer = Indexer::start(&db_path, no_notify());
         let done = wait(|| indexer.poll());
-        assert_eq!(done, IndexProgress { done: 1, total: 1, failed: 0 });
+        assert_eq!(
+            done,
+            IndexProgress {
+                done: 1,
+                total: 1,
+                failed: 0
+            }
+        );
         let db = crate::db::Database::open(&db_path).unwrap();
         assert!(db.images_without_fingerprint().unwrap().is_empty());
     }

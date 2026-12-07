@@ -36,7 +36,14 @@ impl AddQueue {
         let mut rest: VecDeque<_> = candidates.into_iter().collect();
         let total = rest.len();
         let current = rest.pop_front()?;
-        Some(Self { current, rest, total, added: 0, replaced: 0, deleted: 0 })
+        Some(Self {
+            current,
+            rest,
+            total,
+            added: 0,
+            replaced: 0,
+            deleted: 0,
+        })
     }
 
     /// The image being handled.
@@ -99,7 +106,13 @@ mod tests {
     use super::*;
 
     fn candidates(names: &[&str]) -> Vec<ScanCandidate> {
-        names.iter().map(|n| ScanCandidate { path: PathBuf::from(n), tags: None }).collect()
+        names
+            .iter()
+            .map(|n| ScanCandidate {
+                path: PathBuf::from(n),
+                tags: None,
+            })
+            .collect()
     }
 
     #[test]

@@ -133,10 +133,19 @@ impl TagDialog {
         next: Option<&Path>,
         env: Env,
     ) -> Outcome {
-        let Env { db, viewer, thumbs, fingerprints, indexing } = env;
+        let Env {
+            db,
+            viewer,
+            thumbs,
+            fingerprints,
+            indexing,
+        } = env;
         let mut outcome = Outcome::Pending;
         let mut copy = take_image_copy(ctx);
-        let compared = self.compare.as_ref().map(|c| c.existing_path().to_path_buf());
+        let compared = self
+            .compare
+            .as_ref()
+            .map(|c| c.existing_path().to_path_buf());
         let neighbours: Vec<&Path> = next.into_iter().chain(compared.as_deref()).collect();
         viewer.focus(ctx, image, &neighbours);
         // In the input, Delete deletes text as usual while there is some.
@@ -152,31 +161,42 @@ impl TagDialog {
         // clicked away), taking whatever is highlighted along with it. Taken
         // before the dialog is drawn so a focused button doesn't see the
         // Enter as a click.
-        if self.compare.is_none() && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter)) {
+        if self.compare.is_none()
+            && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter))
+        {
             self.editor.commit();
             outcome = Outcome::Save;
         }
         // Esc closes the comparison first. Handled here, before any modal
         // is shown, so this dialog doesn't take it as its own.
-        if self.compare.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        if self.compare.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
             self.close_compare();
         }
-        let mut compared = self.compare.as_ref().and_then(|dialog| dialog.shortcut(ctx));
+        let mut compared = self
+            .compare
+            .as_ref()
+            .and_then(|dialog| dialog.shortcut(ctx));
 
         let window = ctx.content_rect().size() * WINDOW_SHARE;
         let modal = egui::Modal::new(Id::unique("tag-dialog")).show(ctx, |ui| {
             ui.set_width(window.x);
             ui.set_height(window.y);
             ui.horizontal_top(|ui| {
-                let preview_width = (window.x - SIDE_WIDTH - ui.spacing().item_spacing.x).max(100.0);
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(preview_width, window.y), egui::Sense::hover());
+                let preview_width =
+                    (window.x - SIDE_WIDTH - ui.spacing().item_spacing.x).max(100.0);
+                let (rect, _) = ui
+                    .allocate_exact_size(egui::vec2(preview_width, window.y), egui::Sense::hover());
                 viewer.paint(ui, rect, image, thumbs, in_library);
 
                 ui.vertical(|ui| {
                     ui.set_width(SIDE_WIDTH);
                     ui.set_height(window.y);
-                    let similar = Similar { fingerprints: &mut *fingerprints, thumbs: &mut *thumbs, indexing };
+                    let similar = Similar {
+                        fingerprints: &mut *fingerprints,
+                        thumbs: &mut *thumbs,
+                        indexing,
+                    };
                     if let Some(o) = self.side(ui, image, db, similar, &mut copy) {
                         outcome = o;
                     }
@@ -217,7 +237,11 @@ impl TagDialog {
         similar: Similar,
         copy: &mut bool,
     ) -> Option<Outcome> {
-        let Similar { fingerprints, thumbs, indexing } = similar;
+        let Similar {
+            fingerprints,
+            thumbs,
+            indexing,
+        } = similar;
         let mut outcome = None;
         ui.heading(&self.title);
         let name = image.file_name().unwrap_or_default().to_string_lossy();
@@ -308,7 +332,11 @@ impl TagDialog {
                 ui.weak("No tags yet.");
             }
             for (i, tag) in self.editor.tags().iter().enumerate() {
-                if ui.button(format!("{tag}  ✕")).on_hover_text("Remove").clicked() {
+                if ui
+                    .button(format!("{tag}  ✕"))
+                    .on_hover_text("Remove")
+                    .clicked()
+                {
                     remove = Some(i);
                 }
             }
@@ -338,7 +366,8 @@ impl TagDialog {
                 if i.consume_key(Modifiers::NONE, Key::Tab) {
                     self.editor.complete();
                 }
-                if self.editor.input().is_empty() && i.consume_key(Modifiers::NONE, Key::Backspace) {
+                if self.editor.input().is_empty() && i.consume_key(Modifiers::NONE, Key::Backspace)
+                {
                     self.editor.remove_last();
                 }
             });

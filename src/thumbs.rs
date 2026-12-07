@@ -29,7 +29,10 @@ pub fn thumbnail_path(image: &Path) -> PathBuf {
 /// If the thumbnail file can't be written (e.g. read-only directory) the
 /// freshly generated thumbnail is still returned; the write error is reported
 /// through `on_write_error`.
-pub fn load_or_create(image: &Path, on_write_error: impl FnOnce(crate::Error)) -> Result<DynamicImage> {
+pub fn load_or_create(
+    image: &Path,
+    on_write_error: impl FnOnce(crate::Error),
+) -> Result<DynamicImage> {
     let thumb_path = thumbnail_path(image);
     if is_fresh(&thumb_path, image) {
         // A corrupt thumbnail falls through to regeneration.
@@ -105,10 +108,13 @@ fn write(thumb: &DynamicImage, thumb_path: &Path, original: &Path) -> Result<()>
     // Write to a temporary name first so a crash never leaves a truncated
     // thumbnail behind.
     let tmp = thumb_path.with_extension("tmp");
-    let result = thumb.save_with_format(&tmp, format).map_err(Into::into).and_then(|()| {
-        fs::rename(&tmp, thumb_path)?;
-        Ok(())
-    });
+    let result = thumb
+        .save_with_format(&tmp, format)
+        .map_err(Into::into)
+        .and_then(|()| {
+            fs::rename(&tmp, thumb_path)?;
+            Ok(())
+        });
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
@@ -131,7 +137,10 @@ mod tests {
 
     #[test]
     fn thumbnail_path_is_hidden_sibling() {
-        assert_eq!(thumbnail_path(Path::new("/a/b/cat.jpg")), Path::new("/a/b/.tmb_cat.jpg"));
+        assert_eq!(
+            thumbnail_path(Path::new("/a/b/cat.jpg")),
+            Path::new("/a/b/.tmb_cat.jpg")
+        );
     }
 
     #[test]
@@ -141,7 +150,10 @@ mod tests {
         image::RgbImage::new(1000, 500).save(&path).unwrap();
 
         let thumb = load_or_create(&path, |e| panic!("{e}")).unwrap();
-        assert_eq!((thumb.width(), thumb.height()), (THUMBNAIL_SIZE, THUMBNAIL_SIZE / 2));
+        assert_eq!(
+            (thumb.width(), thumb.height()),
+            (THUMBNAIL_SIZE, THUMBNAIL_SIZE / 2)
+        );
 
         let file = fs::read(thumbnail_path(&path)).unwrap();
         assert_eq!(image::guess_format(&file).unwrap(), ImageFormat::Jpeg);
@@ -164,7 +176,9 @@ mod tests {
         let path = dir.path().join("x.png");
         image::RgbaImage::new(400, 400).save(&path).unwrap();
         // A fake, newer "thumbnail" of a different size proves it is reused.
-        image::RgbaImage::new(7, 7).save(thumbnail_path(&path)).unwrap();
+        image::RgbaImage::new(7, 7)
+            .save(thumbnail_path(&path))
+            .unwrap();
         let thumb = load_or_create(&path, |e| panic!("{e}")).unwrap();
         assert_eq!(thumb.width(), 7);
     }

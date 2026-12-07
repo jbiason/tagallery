@@ -18,8 +18,8 @@ use std::time::Duration;
 use eframe::egui::{self, Align2, Color32, ColorImage, Rect, TextureHandle, TextureOptions, Vec2};
 use tagallery::picture;
 
-use tagallery::workers::Loader;
 use super::thumbnails::{Thumbnail, ThumbnailCache};
+use tagallery::workers::Loader;
 
 /// Upper bound for the decoded size, even if the GPU allows more.
 const MAX_SIDE: usize = 8192;
@@ -62,9 +62,23 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn new(ctx: &egui::Context) -> Self {
-        let loader = Loader::new(super::repaint(ctx), "viewer", 2, |(path, max_side): &Job| decode(path, *max_side));
-        let copier = Loader::new(super::repaint(ctx), "clipboard", 1, |path: &PathBuf| decode_still(path));
-        Self { slots: HashMap::new(), loader, current: None, started: 0.0, copier, copying: None }
+        let loader = Loader::new(
+            super::repaint(ctx),
+            "viewer",
+            2,
+            |(path, max_side): &Job| decode(path, *max_side),
+        );
+        let copier = Loader::new(super::repaint(ctx), "clipboard", 1, |path: &PathBuf| {
+            decode_still(path)
+        });
+        Self {
+            slots: HashMap::new(),
+            loader,
+            current: None,
+            started: 0.0,
+            copier,
+            copying: None,
+        }
     }
 
     /// Copies `path`, at full size, to the clipboard. Runs in the
@@ -123,13 +137,18 @@ impl Viewer {
                 continue;
             }
             let now = ctx.input(|i| i.time);
-            self.copying = Some(Copying::Done(now, result.map(|image| ctx.copy_image(image))));
+            self.copying = Some(Copying::Done(
+                now,
+                result.map(|image| ctx.copy_image(image)),
+            ));
         }
 
         let results: Vec<_> = self.loader.results().collect();
         for ((path, _), result) in results {
             // Ignore results for images no longer wanted.
-            let Some(slot @ Slot::Loading) = self.slots.get_mut(&path) else { continue };
+            let Some(slot @ Slot::Loading) = self.slots.get_mut(&path) else {
+                continue;
+            };
             *slot = match result {
                 Ok(decoded) => {
                     let delays = decoded.iter().map(|(_, delay)| *delay).collect();
@@ -150,7 +169,12 @@ impl Viewer {
 
     /// Draws `path` filling `ui`'s whole area. Returns where the image
     /// (or its placeholder thumbnail) ended up, if anything was drawn.
-    pub fn show(&mut self, ui: &mut egui::Ui, path: &Path, thumbs: &mut ThumbnailCache) -> Option<Rect> {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        path: &Path,
+        thumbs: &mut ThumbnailCache,
+    ) -> Option<Rect> {
         self.paint(ui, ui.max_rect(), path, thumbs, true)
     }
 
@@ -190,12 +214,19 @@ impl Viewer {
             }
             Some(Slot::Loading) | None => {
                 // Upscaled thumbnail as a placeholder while decoding.
-                let thumb = if persist_thumb { thumbs.get(path) } else { thumbs.preview(path) };
+                let thumb = if persist_thumb {
+                    thumbs.get(path)
+                } else {
+                    thumbs.preview(path)
+                };
                 let shown = match thumb {
                     Thumbnail::Ready(texture) => Some(paint_fitted(&painter, rect, texture)),
                     _ => None,
                 };
-                let corner = Rect::from_min_size(rect.right_top() + Vec2::new(-40.0, 16.0), Vec2::splat(24.0));
+                let corner = Rect::from_min_size(
+                    rect.right_top() + Vec2::new(-40.0, 16.0),
+                    Vec2::splat(24.0),
+                );
                 // Painted, not laid out: `ui.put` would move the layout cursor.
                 egui::Spinner::new().paint_at(ui, corner);
                 shown
@@ -216,7 +247,8 @@ impl Viewer {
                 return;
             }
             Some(Copying::Done(at, result)) => {
-                ui.ctx().request_repaint_after_secs((NOTICE_SECONDS - (now - at)) as f32 + 0.05);
+                ui.ctx()
+                    .request_repaint_after_secs((NOTICE_SECONDS - (now - at)) as f32 + 0.05);
                 match result {
                     Ok(()) => ("✔ Copied to clipboard".to_owned(), Color32::WHITE),
                     Err(e) => (format!("⚠ Couldn't copy: {e}"), ui.visuals().warn_fg_color),
@@ -255,13 +287,18 @@ fn decode(path: &Path, max_side: u32) -> Decoded {
         .into_iter()
         .map(|f| {
             let size = [f.image.width() as usize, f.image.height() as usize];
-            (ColorImage::from_rgba_unmultiplied(size, f.image.as_raw()), f.delay)
+            (
+                ColorImage::from_rgba_unmultiplied(size, f.image.as_raw()),
+                f.delay,
+            )
         })
         .collect())
 }
 
 fn decode_still(path: &Path) -> Result<ColorImage, String> {
-    let image = picture::decode_oriented(path).map_err(|e| e.to_string())?.into_rgba8();
+    let image = picture::decode_oriented(path)
+        .map_err(|e| e.to_string())?
+        .into_rgba8();
     let size = [image.width() as usize, image.height() as usize];
     Ok(ColorImage::from_rgba_unmultiplied(size, image.as_raw()))
 }

@@ -37,7 +37,13 @@ impl Root {
     ) -> anyhow::Result<Self> {
         let ctx = cc.egui_ctx.clone();
         fonts::install_system_fonts(&ctx);
-        let mut root = Self { ctx, vaults, app: None, picker: None, error: None };
+        let mut root = Self {
+            ctx,
+            vaults,
+            app: None,
+            picker: None,
+            error: None,
+        };
         if let Some((library, db_path)) = opened {
             root.start(db_path, library)?;
         }
@@ -55,7 +61,8 @@ impl Root {
             return Err(format!("{} doesn't exist anymore.", vault.display()));
         }
         let db_path = vaults::db_file(vault);
-        let library = Library::open(&db_path).map_err(|e| format!("Can't open {}: {e}", db_path.display()))?;
+        let library = Library::open(&db_path)
+            .map_err(|e| format!("Can't open {}: {e}", db_path.display()))?;
         self.start(db_path, library).map_err(|e| e.to_string())
     }
 
@@ -75,7 +82,9 @@ impl Root {
         let (tx, rx) = mpsc::channel();
         let ctx = self.ctx.clone();
         thread::spawn(move || {
-            let picked = rfd::FileDialog::new().set_title("Choose the vault folder").pick_folder();
+            let picked = rfd::FileDialog::new()
+                .set_title("Choose the vault folder")
+                .pick_folder();
             let _ = tx.send(picked);
             ctx.request_repaint();
         });
@@ -102,8 +111,13 @@ impl Root {
             app.status = None;
         }
         let Some(folder) = picked else { return };
-        let added = self.vaults.add(&folder).and_then(|vault| self.vaults.save().map(|()| vault));
-        let result = added.map_err(|e| e.to_string()).and_then(|vault| self.open(&vault));
+        let added = self
+            .vaults
+            .add(&folder)
+            .and_then(|vault| self.vaults.save().map(|()| vault));
+        let result = added
+            .map_err(|e| e.to_string())
+            .and_then(|vault| self.open(&vault));
         if let Err(e) = result {
             self.show_error(e);
         }

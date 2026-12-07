@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use eframe::egui::{self, Id, Key, Modifiers, RichText, Sense};
 use tagallery::db::{Database, ImageId, SimilarImage};
 use tagallery::similar;
-use tagallery::similar_search::{Found, State};
 pub use tagallery::similar_search::{Fingerprinter, SimilarSearch};
+use tagallery::similar_search::{Found, State};
 
 use super::thumbnails::{Thumbnail, ThumbnailCache};
 
@@ -22,7 +22,13 @@ const COMPACT_LIST_HEIGHT: f32 = 170.0;
 
 /// Runs [`SimilarSearch::update`] with egui's clock, and repaints when it
 /// wants to search again.
-pub fn update(search: &mut SimilarSearch, ctx: &egui::Context, db: &Database, fingerprints: &mut Fingerprinter, indexing: bool) {
+pub fn update(
+    search: &mut SimilarSearch,
+    ctx: &egui::Context,
+    db: &Database,
+    fingerprints: &mut Fingerprinter,
+    indexing: bool,
+) {
     let now = ctx.input(|i| i.time);
     if let Some(wait) = search.update(db, fingerprints, indexing, now) {
         ctx.request_repaint_after_secs(wait as f32);
@@ -42,7 +48,12 @@ pub fn has_compact_ui(search: &SimilarSearch, indexing: bool) -> bool {
 /// nothing while searching or when there's no match (except a note while
 /// the library is being indexed), otherwise a warning with the matches.
 /// Returns the match whose compare button was clicked.
-pub fn compact_ui(search: &SimilarSearch, ui: &mut egui::Ui, thumbs: &mut ThumbnailCache, indexing: bool) -> Option<SimilarImage> {
+pub fn compact_ui(
+    search: &SimilarSearch,
+    ui: &mut egui::Ui,
+    thumbs: &mut ThumbnailCache,
+    indexing: bool,
+) -> Option<SimilarImage> {
     let found = match search.state() {
         State::Ready(found) if !found.rows.is_empty() => found,
         State::Ready(_) if indexing => {
@@ -58,7 +69,10 @@ pub fn compact_ui(search: &SimilarSearch, ui: &mut egui::Ui, thumbs: &mut Thumbn
     let n = found.rows.len();
     ui.colored_label(
         ui.visuals().warn_fg_color,
-        format!("⚠ {n} similar image{} already in the library", if n == 1 { "" } else { "s" }),
+        format!(
+            "⚠ {n} similar image{} already in the library",
+            if n == 1 { "" } else { "s" }
+        ),
     );
     if indexing {
         ui.weak("Still indexing the library; there may be more.");
@@ -101,26 +115,33 @@ fn rows_ui(
         let path = &row.similar.image.path;
         let button_side = ui.spacing().interact_size.y;
         let inner = ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(thumb_side, thumb_side), Sense::hover());
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(thumb_side, thumb_side), Sense::hover());
             match thumbs.get(path) {
                 Thumbnail::Ready(texture) => {
                     let size = texture.resolution_vec2();
                     let scale = (rect.width() / size.x).min(rect.height() / size.y);
                     let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
                     let fitted = egui::Rect::from_center_size(rect.center(), size * scale);
-                    ui.painter().image(texture.id(), fitted, uv, egui::Color32::WHITE);
+                    ui.painter()
+                        .image(texture.id(), fitted, uv, egui::Color32::WHITE);
                 }
-                Thumbnail::Loading => egui::Spinner::new().paint_at(ui, rect.shrink(thumb_side / 4.0)),
+                Thumbnail::Loading => {
+                    egui::Spinner::new().paint_at(ui, rect.shrink(thumb_side / 4.0))
+                }
                 Thumbnail::Failed(_) => {
                     let font = super::fonts::scaled(ui, 18.0);
                     let color = ui.visuals().warn_fg_color;
-                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "⚠", font, color);
+                    ui.painter()
+                        .text(rect.center(), egui::Align2::CENTER_CENTER, "⚠", font, color);
                 }
             }
             ui.vertical(|ui| {
                 if compare {
                     // Room for the button on the right.
-                    ui.set_max_width(ui.available_width() - button_side - ui.spacing().item_spacing.x);
+                    ui.set_max_width(
+                        ui.available_width() - button_side - ui.spacing().item_spacing.x,
+                    );
                 }
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
@@ -137,10 +158,17 @@ fn rows_ui(
             });
             if compare {
                 // At the right edge, centred on the row.
-                let center = egui::pos2(ui.max_rect().right() - button_side / 2.0, ui.min_rect().center().y);
-                let place = egui::Rect::from_center_size(center, egui::vec2(button_side, button_side));
+                let center = egui::pos2(
+                    ui.max_rect().right() - button_side / 2.0,
+                    ui.min_rect().center().y,
+                );
+                let place =
+                    egui::Rect::from_center_size(center, egui::vec2(button_side, button_side));
                 let button = ui.put(place, egui::Button::new("🔍"));
-                if button.on_hover_text("Compare side by side with the image being added").clicked() {
+                if button
+                    .on_hover_text("Compare side by side with the image being added")
+                    .clicked()
+                {
                     clicked = Some(RowAction::Compare(index));
                 }
             }
@@ -149,10 +177,17 @@ fn rows_ui(
         let mut response = inner.response.on_hover_text(path.display().to_string());
         if clickable(id) {
             let row_id = ui.make_persistent_id(("similar-row", id));
-            response = ui.interact(response.rect, row_id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            response = ui
+                .interact(response.rect, row_id, Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
             if response.hovered() {
                 let stroke = ui.visuals().widgets.hovered.bg_stroke;
-                ui.painter().rect_stroke(response.rect.expand(2.0), 4.0, stroke, egui::StrokeKind::Outside);
+                ui.painter().rect_stroke(
+                    response.rect.expand(2.0),
+                    4.0,
+                    stroke,
+                    egui::StrokeKind::Outside,
+                );
             }
             if response.clicked() {
                 clicked = Some(RowAction::Open(id));
@@ -177,7 +212,9 @@ pub struct SimilarDialog {
 
 impl SimilarDialog {
     pub fn new(path: PathBuf, image: ImageId) -> Self {
-        Self { search: SimilarSearch::new(path, Some(image), true) }
+        Self {
+            search: SimilarSearch::new(path, Some(image), true),
+        }
     }
 
     /// `in_gallery`: whether an image can be opened (it's in the grid as
@@ -197,7 +234,12 @@ impl SimilarDialog {
         let modal = egui::Modal::new(Id::unique("similar-dialog")).show(ctx, |ui| {
             ui.set_width(560.0);
             ui.heading("Similar images");
-            let name = self.search.path().file_name().unwrap_or_default().to_string_lossy();
+            let name = self
+                .search
+                .path()
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy();
             match self.search.dimensions() {
                 Some((w, h)) => ui.label(format!("{name} · {w} × {h}")),
                 None => ui.label(name),
@@ -218,11 +260,15 @@ impl SimilarDialog {
                     ui.weak("No similar images in the library.");
                 }
                 State::Ready(found) => {
-                    egui::ScrollArea::vertical().max_height(max_height).show(ui, |ui| {
-                        if let Some(RowAction::Open(id)) = rows_ui(ui, found, thumbs, 96.0, &in_gallery, false) {
-                            outcome = Outcome::Open(id);
-                        }
-                    });
+                    egui::ScrollArea::vertical()
+                        .max_height(max_height)
+                        .show(ui, |ui| {
+                            if let Some(RowAction::Open(id)) =
+                                rows_ui(ui, found, thumbs, 96.0, &in_gallery, false)
+                            {
+                                outcome = Outcome::Open(id);
+                            }
+                        });
                     if found.rows.iter().any(|r| !in_gallery(r.similar.image.id)) {
                         ui.weak("Images outside the current filter can't be opened from here.");
                     }
@@ -239,7 +285,8 @@ impl SimilarDialog {
                 ui.weak("Click an image to open it · S or Esc to close");
             });
         });
-        let close = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::S)) || modal.should_close();
+        let close =
+            ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::S)) || modal.should_close();
         if close && matches!(outcome, Outcome::Pending) {
             outcome = Outcome::Close;
         }

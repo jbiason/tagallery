@@ -49,7 +49,10 @@ pub fn plan(tags: &[TagCount], tag: Option<TagId>, name: &str) -> Result<Plan, S
     let existing = tags.iter().find(|t| t.tag.name.eq_ignore_ascii_case(name));
     match existing {
         Some(other) if other.tag.id != tag.tag.id => Ok(Plan {
-            change: TagChange::Merge { from: tag.tag.id, into: name.to_owned() },
+            change: TagChange::Merge {
+                from: tag.tag.id,
+                into: name.to_owned(),
+            },
             description: format!(
                 "Changing tag “{}” to the existing “{}”: its {} join “{}”, and “{}” is deleted.",
                 tag.tag.name,
@@ -61,8 +64,15 @@ pub fn plan(tags: &[TagCount], tag: Option<TagId>, name: &str) -> Result<Plan, S
         }),
         _ if name == tag.tag.name => Err("That's the current name.".into()),
         _ => Ok(Plan {
-            change: TagChange::Rename { tag: tag.tag.id, new_name: name.to_owned() },
-            description: format!("Renaming tag “{}” to “{name}” ({}).", tag.tag.name, images(tag.count)),
+            change: TagChange::Rename {
+                tag: tag.tag.id,
+                new_name: name.to_owned(),
+            },
+            description: format!(
+                "Renaming tag “{}” to “{name}” ({}).",
+                tag.tag.name,
+                images(tag.count)
+            ),
         }),
     }
 }
@@ -73,7 +83,13 @@ mod tests {
     use crate::db::Tag;
 
     fn tags() -> Vec<TagCount> {
-        let tag = |id, name: &str, count| TagCount { tag: Tag { id: TagId(id), name: name.into() }, count };
+        let tag = |id, name: &str, count| TagCount {
+            tag: Tag {
+                id: TagId(id),
+                name: name.into(),
+            },
+            count,
+        };
         vec![tag(1, "beach", 12), tag(2, "sea", 3), tag(3, "one", 1)]
     }
 
@@ -81,19 +97,50 @@ mod tests {
     fn renames_merges_or_explains_why_not() {
         let tags = tags();
         assert_eq!(plan(&tags, None, "x").unwrap_err(), "Choose a tag.");
-        assert_eq!(plan(&tags, Some(TagId(1)), "  ").unwrap_err(), "Enter a name.");
-        assert_eq!(plan(&tags, Some(TagId(1)), "beach").unwrap_err(), "That's the current name.");
+        assert_eq!(
+            plan(&tags, Some(TagId(1)), "  ").unwrap_err(),
+            "Enter a name."
+        );
+        assert_eq!(
+            plan(&tags, Some(TagId(1)), "beach").unwrap_err(),
+            "That's the current name."
+        );
 
         let rename = plan(&tags, Some(TagId(3)), " seaside ").unwrap();
-        assert_eq!(rename.change, TagChange::Rename { tag: TagId(3), new_name: "seaside".into() });
-        assert_eq!(rename.description, "Renaming tag “one” to “seaside” (1 image).");
+        assert_eq!(
+            rename.change,
+            TagChange::Rename {
+                tag: TagId(3),
+                new_name: "seaside".into()
+            }
+        );
+        assert_eq!(
+            rename.description,
+            "Renaming tag “one” to “seaside” (1 image)."
+        );
 
         let merge = plan(&tags, Some(TagId(1)), "Sea").unwrap();
-        assert_eq!(merge.change, TagChange::Merge { from: TagId(1), into: "Sea".into() });
-        assert!(merge.description.starts_with("Changing tag “beach” to the existing “sea”: its 12 images"));
+        assert_eq!(
+            merge.change,
+            TagChange::Merge {
+                from: TagId(1),
+                into: "Sea".into()
+            }
+        );
+        assert!(
+            merge
+                .description
+                .starts_with("Changing tag “beach” to the existing “sea”: its 12 images")
+        );
 
         // Only the case changes: still this tag, so a rename.
         let case = plan(&tags, Some(TagId(1)), "Beach").unwrap();
-        assert_eq!(case.change, TagChange::Rename { tag: TagId(1), new_name: "Beach".into() });
+        assert_eq!(
+            case.change,
+            TagChange::Rename {
+                tag: TagId(1),
+                new_name: "Beach".into()
+            }
+        );
     }
 }

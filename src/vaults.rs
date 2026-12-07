@@ -19,9 +19,15 @@ pub const DEFAULT_DB_NAME: &str = "tagallery.db";
 #[derive(Debug, thiserror::Error)]
 pub enum VaultError {
     #[error("I/O error on {}: {source}", path.display())]
-    Io { path: PathBuf, source: std::io::Error },
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
     #[error("{} is not a valid vault list: {source}", path.display())]
-    Parse { path: PathBuf, source: toml::de::Error },
+    Parse {
+        path: PathBuf,
+        source: toml::de::Error,
+    },
     #[error("can't save the vault list: {0}")]
     Serialize(#[from] toml::ser::Error),
     #[error("at least one vault must remain")]
@@ -40,7 +46,11 @@ pub struct Vaults {
 
 /// The database file a vault (or `--db-path`) refers to.
 pub fn db_file(path: &Path) -> PathBuf {
-    if path.is_dir() { path.join(DEFAULT_DB_NAME) } else { path.to_path_buf() }
+    if path.is_dir() {
+        path.join(DEFAULT_DB_NAME)
+    } else {
+        path.to_path_buf()
+    }
 }
 
 /// `~/.config/tagallery/tagallery.toml`, or the platform's equivalent.
@@ -56,17 +66,27 @@ impl Vaults {
         let text = match std::fs::read_to_string(file) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(source) => return Err(VaultError::Io { path: file.to_path_buf(), source }),
+            Err(source) => {
+                return Err(VaultError::Io {
+                    path: file.to_path_buf(),
+                    source,
+                });
+            }
         };
-        let mut vaults: Self =
-            toml::from_str(&text).map_err(|source| VaultError::Parse { path: file.to_path_buf(), source })?;
+        let mut vaults: Self = toml::from_str(&text).map_err(|source| VaultError::Parse {
+            path: file.to_path_buf(),
+            source,
+        })?;
         vaults.file = file.to_path_buf();
         Ok(Some(vaults))
     }
 
     /// An empty list that [`save`](Self::save)s to `file`.
     pub fn new(file: &Path) -> Self {
-        Self { file: file.to_path_buf(), vaults: Vec::new() }
+        Self {
+            file: file.to_path_buf(),
+            vaults: Vec::new(),
+        }
     }
 
     pub fn list(&self) -> &[PathBuf] {
@@ -76,7 +96,10 @@ impl Vaults {
     /// Adds a vault (made absolute) unless it's already listed. Returns the
     /// stored path.
     pub fn add(&mut self, path: &Path) -> Result<PathBuf, VaultError> {
-        let path = std::path::absolute(path).map_err(|source| VaultError::Io { path: path.to_path_buf(), source })?;
+        let path = std::path::absolute(path).map_err(|source| VaultError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
         let path = path.canonicalize().unwrap_or(path);
         if !self.vaults.contains(&path) {
             self.vaults.push(path.clone());
@@ -95,7 +118,10 @@ impl Vaults {
     }
 
     pub fn save(&self) -> Result<(), VaultError> {
-        let io = |source| VaultError::Io { path: self.file.clone(), source };
+        let io = |source| VaultError::Io {
+            path: self.file.clone(),
+            source,
+        };
         if let Some(dir) = self.file.parent() {
             std::fs::create_dir_all(dir).map_err(io)?;
         }
@@ -110,7 +136,11 @@ mod tests {
     #[test]
     fn missing_file_is_first_run() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(Vaults::load(&dir.path().join("none.toml")).unwrap().is_none());
+        assert!(
+            Vaults::load(&dir.path().join("none.toml"))
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

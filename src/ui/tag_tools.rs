@@ -76,41 +76,44 @@ impl ToolDialog {
             ui.heading("Change tag");
             ui.add_space(8.0);
 
-            egui::Grid::new("tag-tool-grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                ui.label("Tag");
-                self.tag_combo(ui);
-                ui.end_row();
+            egui::Grid::new("tag-tool-grid")
+                .num_columns(2)
+                .spacing([12.0, 8.0])
+                .show(ui, |ui| {
+                    ui.label("Tag");
+                    self.tag_combo(ui);
+                    ui.end_row();
 
-                ui.label("Change to");
-                let field_id = ui.make_persistent_id("tag-tool-field");
-                self.target_keys(ui, field_id);
-                let field = ui.add(
-                    egui::TextEdit::singleline(&mut self.text)
-                        .hint_text("New name or existing tag")
-                        .id(field_id)
-                        .desired_width(240.0),
-                );
-                if field.changed() {
-                    self.target_highlight = None;
-                }
-                if !self.focus_requested && self.selected.is_some() {
-                    field.request_focus();
-                    self.focus_requested = true;
-                }
-                if std::mem::take(&mut self.refocus) {
-                    field.request_focus();
-                }
-                // Enter takes the focus away from the field; if the name
-                // isn't acceptable, it goes back so it can be fixed.
-                if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                    if let Ok(plan) = self.plan() {
-                        outcome = Outcome::Change(plan.change);
-                    } else {
+                    ui.label("Change to");
+                    let field_id = ui.make_persistent_id("tag-tool-field");
+                    self.target_keys(ui, field_id);
+                    let field = ui.add(
+                        egui::TextEdit::singleline(&mut self.text)
+                            .hint_text("New name or existing tag")
+                            .id(field_id)
+                            .desired_width(240.0),
+                    );
+                    if field.changed() {
+                        self.target_highlight = None;
+                    }
+                    if !self.focus_requested && self.selected.is_some() {
+                        field.request_focus();
+                        self.focus_requested = true;
+                    }
+                    if std::mem::take(&mut self.refocus) {
                         field.request_focus();
                     }
-                }
-                ui.end_row();
-            });
+                    // Enter takes the focus away from the field; if the name
+                    // isn't acceptable, it goes back so it can be fixed.
+                    if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        if let Ok(plan) = self.plan() {
+                            outcome = Outcome::Change(plan.change);
+                        } else {
+                            field.request_focus();
+                        }
+                    }
+                    ui.end_row();
+                });
 
             ui.add_space(6.0);
             let verdict = self.plan();
@@ -122,7 +125,9 @@ impl ToolDialog {
 
             ui.separator();
             ui.horizontal(|ui| {
-                if ui.add_enabled(verdict.is_ok(), egui::Button::new("Change")).clicked()
+                if ui
+                    .add_enabled(verdict.is_ok(), egui::Button::new("Change"))
+                    .clicked()
                     && let Ok(plan) = &verdict
                 {
                     outcome = Outcome::Change(plan.change.clone());
@@ -160,7 +165,9 @@ impl ToolDialog {
             self.search_highlight = 0;
         }
 
-        let current = self.selected_tag().map_or("Choose a tag…".to_owned(), |t| t.tag.name.clone());
+        let current = self
+            .selected_tag()
+            .map_or("Choose a tag…".to_owned(), |t| t.tag.name.clone());
         let mut picked = None;
         egui::ComboBox::from_id_salt(SALT)
             .selected_text(current)
@@ -182,7 +189,9 @@ impl ToolDialog {
                         moved = true;
                     }
                     if i.consume_key(Modifiers::NONE, Key::Enter) {
-                        picked = matches.get(self.search_highlight).map(|&n| self.tags[n].tag.id);
+                        picked = matches
+                            .get(self.search_highlight)
+                            .map(|&n| self.tags[n].tag.id);
                     }
                 });
 
@@ -203,22 +212,28 @@ impl ToolDialog {
                 };
                 ui.separator();
 
-                egui::ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
-                    if matches.is_empty() {
-                        ui.weak("No matching tags.");
-                    }
-                    for (n, &index) in matches.iter().enumerate() {
-                        let tc = &self.tags[index];
-                        let highlighted = n == self.search_highlight;
-                        let item = ui.selectable_label(highlighted, format!("{}  ({})", tc.tag.name, tc.count));
-                        if highlighted && moved {
-                            item.scroll_to_me(None);
+                egui::ScrollArea::vertical()
+                    .max_height(300.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        if matches.is_empty() {
+                            ui.weak("No matching tags.");
                         }
-                        if item.clicked() {
-                            picked = Some(tc.tag.id);
+                        for (n, &index) in matches.iter().enumerate() {
+                            let tc = &self.tags[index];
+                            let highlighted = n == self.search_highlight;
+                            let item = ui.selectable_label(
+                                highlighted,
+                                format!("{}  ({})", tc.tag.name, tc.count),
+                            );
+                            if highlighted && moved {
+                                item.scroll_to_me(None);
+                            }
+                            if item.clicked() {
+                                picked = Some(tc.tag.id);
+                            }
                         }
-                    }
-                });
+                    });
                 if picked.is_some() {
                     ui.close();
                 }
@@ -248,7 +263,9 @@ impl ToolDialog {
         self.tags
             .iter()
             .filter(|t| Some(t.tag.id) != self.selected)
-            .filter(|t| t.tag.name.to_lowercase().starts_with(&typed) && t.tag.name.to_lowercase() != typed)
+            .filter(|t| {
+                t.tag.name.to_lowercase().starts_with(&typed) && t.tag.name.to_lowercase() != typed
+            })
             .take(8)
             .collect()
     }
@@ -263,26 +280,32 @@ impl ToolDialog {
         let mut take = false;
         ui.input_mut(|i| {
             if count > 0 && i.consume_key(Modifiers::NONE, Key::ArrowDown) {
-                self.target_highlight = Some(self.target_highlight.map_or(0, |h| (h + 1).min(count - 1)));
+                self.target_highlight =
+                    Some(self.target_highlight.map_or(0, |h| (h + 1).min(count - 1)));
             }
             if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
                 self.target_highlight = self.target_highlight.and_then(|h| h.checked_sub(1));
             }
             if self.target_highlight.is_some()
-                && (i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab))
+                && (i.consume_key(Modifiers::NONE, Key::Enter)
+                    || i.consume_key(Modifiers::NONE, Key::Tab))
             {
                 take = true;
             }
         });
         if take
-            && let Some(name) = self.target_highlight.and_then(|h| self.target_matches().get(h).map(|t| t.tag.name.clone()))
+            && let Some(name) = self
+                .target_highlight
+                .and_then(|h| self.target_matches().get(h).map(|t| t.tag.name.clone()))
         {
             self.text = name;
             self.target_highlight = None;
             // Put the cursor after the completed name.
             if let Some(mut state) = egui::text_edit::TextEditState::load(ui.ctx(), field_id) {
                 let end = egui::text::CCursor::new(self.text.chars().count());
-                state.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
+                state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::one(end)));
                 state.store(ui.ctx(), field_id);
             }
         }
@@ -293,7 +316,10 @@ impl ToolDialog {
         let mut pick = None;
         ui.horizontal_wrapped(|ui| {
             for (n, tc) in self.target_matches().into_iter().enumerate() {
-                if ui.selectable_label(self.target_highlight == Some(n), &tc.tag.name).clicked() {
+                if ui
+                    .selectable_label(self.target_highlight == Some(n), &tc.tag.name)
+                    .clicked()
+                {
                     pick = Some(tc.tag.name.clone());
                 }
             }
@@ -305,7 +331,8 @@ impl ToolDialog {
     }
 
     fn selected_tag(&self) -> Option<&TagCount> {
-        self.selected.and_then(|id| self.tags.iter().find(|t| t.tag.id == id))
+        self.selected
+            .and_then(|id| self.tags.iter().find(|t| t.tag.id == id))
     }
 
     /// What the dialog would do, or why it can't.

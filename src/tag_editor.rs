@@ -37,7 +37,8 @@ pub fn matching(tags: &[TagCount], query: &str) -> Vec<usize> {
     let query = query.trim().to_lowercase();
     let names: Vec<String> = tags.iter().map(|t| t.tag.name.to_lowercase()).collect();
     let prefix = (0..tags.len()).filter(|&n| names[n].starts_with(&query));
-    let inside = (0..tags.len()).filter(|&n| !names[n].starts_with(&query) && names[n].contains(&query));
+    let inside =
+        (0..tags.len()).filter(|&n| !names[n].starts_with(&query) && names[n].contains(&query));
     prefix.chain(inside).collect()
 }
 
@@ -99,7 +100,11 @@ impl TagEditor {
         let typed = typed.to_owned();
         if self.all.is_none() {
             let mut all = db.all_tags()?;
-            all.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.tag.name.cmp(&b.tag.name)));
+            all.sort_by(|a, b| {
+                b.count
+                    .cmp(&a.count)
+                    .then_with(|| a.tag.name.cmp(&b.tag.name))
+            });
             self.all = Some(all);
         }
         let all = self.all.as_deref().unwrap_or_default();
@@ -114,7 +119,10 @@ impl TagEditor {
         for index in matching(all, &typed) {
             let tc = &all[index];
             if !self.contains(&tc.tag.name) {
-                self.suggestions.push(Suggestion::Existing { name: tc.tag.name.clone(), count: tc.count });
+                self.suggestions.push(Suggestion::Existing {
+                    name: tc.tag.name.clone(),
+                    count: tc.count,
+                });
             }
         }
         self.highlighted = match () {
@@ -160,14 +168,18 @@ impl TagEditor {
 
     /// Tab: completes the input to the highlighted existing tag's name.
     pub fn complete(&mut self) {
-        if let Some(Suggestion::Existing { name, .. }) = self.highlighted().map(|i| &self.suggestions[i]) {
+        if let Some(Suggestion::Existing { name, .. }) =
+            self.highlighted().map(|i| &self.suggestions[i])
+        {
             self.input = name.clone();
         }
     }
 
     /// Adds a tag, lowercased, unless it's blank or already present.
     pub fn add(&mut self, name: &str) -> bool {
-        let Ok(name) = normalize_tag(name) else { return false };
+        let Ok(name) = normalize_tag(name) else {
+            return false;
+        };
         if self.contains(&name) {
             return false;
         }
@@ -238,7 +250,11 @@ mod tests {
         assert_eq!(names(&e), ["+ca", "cat", "car"]);
         assert_eq!(e.highlighted(), Some(1));
         typed(&mut e, &db, "CAT");
-        assert_eq!(names(&e), ["cat"], "exact match (any case) offers no create");
+        assert_eq!(
+            names(&e),
+            ["cat"],
+            "exact match (any case) offers no create"
+        );
         typed(&mut e, &db, "zzz");
         assert_eq!(names(&e), ["+zzz"]);
         assert_eq!(e.highlighted(), Some(0));
@@ -247,7 +263,8 @@ mod tests {
     #[test]
     fn matches_inside_names_after_prefix_matches() {
         let mut db = db();
-        db.add_image(Path::new("/3"), &["scattered", "tabby"]).unwrap();
+        db.add_image(Path::new("/3"), &["scattered", "tabby"])
+            .unwrap();
         let mut e = TagEditor::default();
         typed(&mut e, &db, "at");
         assert_eq!(names(&e), ["+at", "cat", "scattered"]);
@@ -260,7 +277,11 @@ mod tests {
         let db = db();
         let mut e = TagEditor::new(["car"]);
         typed(&mut e, &db, "  ");
-        assert_eq!(names(&e), ["cat", "cute"], "most used first, chosen ones left out");
+        assert_eq!(
+            names(&e),
+            ["cat", "cute"],
+            "most used first, chosen ones left out"
+        );
         assert_eq!(e.highlighted(), None);
         assert!(!e.commit(), "Enter on empty input adds nothing");
         e.highlight_next();
@@ -303,7 +324,13 @@ mod tests {
         let tags: Vec<TagCount> = ["seaside", "beach", "Sea", "sunset", "overseas"]
             .iter()
             .enumerate()
-            .map(|(n, name)| TagCount { tag: Tag { id: TagId(n as i64), name: (*name).into() }, count: 1 })
+            .map(|(n, name)| TagCount {
+                tag: Tag {
+                    id: TagId(n as i64),
+                    name: (*name).into(),
+                },
+                count: 1,
+            })
             .collect();
         assert_eq!(matching(&tags, " SEA "), [0, 2, 4]);
         assert_eq!(matching(&tags, "").len(), 5);

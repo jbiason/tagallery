@@ -84,7 +84,10 @@ impl Database {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         let conn = Connection::open(path)?;
-        let parent = std::path::absolute(path)?.parent().map(Path::to_path_buf).unwrap_or_default();
+        let parent = std::path::absolute(path)?
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
         Self::init(conn, Some(parent.canonicalize()?))
     }
 
@@ -141,7 +144,10 @@ impl Database {
     }
 
     fn row_to_image(&self, r: &rusqlite::Row) -> rusqlite::Result<Image> {
-        Ok(Image { id: ImageId(r.get(0)?), path: self.resolve_stored(r.get(1)?) })
+        Ok(Image {
+            id: ImageId(r.get(0)?),
+            path: self.resolve_stored(r.get(1)?),
+        })
     }
 
     // ---------------------------------------------------------------- images
@@ -178,7 +184,9 @@ impl Database {
     pub fn image(&self, id: ImageId) -> Result<Option<Image>> {
         Ok(self
             .conn
-            .query_row("SELECT id, path FROM images WHERE id = ?1", [id.0], |r| self.row_to_image(r))
+            .query_row("SELECT id, path FROM images WHERE id = ?1", [id.0], |r| {
+                self.row_to_image(r)
+            })
             .optional()?)
     }
 
@@ -197,8 +205,12 @@ impl Database {
     /// returns every image.
     pub fn images_with_tags(&self, filter: &[TagId]) -> Result<Vec<Image>> {
         if filter.is_empty() {
-            let mut stmt = self.conn.prepare("SELECT id, path FROM images ORDER BY id")?;
-            return Ok(stmt.query_map([], |r| self.row_to_image(r))?.collect::<rusqlite::Result<_>>()?);
+            let mut stmt = self
+                .conn
+                .prepare("SELECT id, path FROM images ORDER BY id")?;
+            return Ok(stmt
+                .query_map([], |r| self.row_to_image(r))?
+                .collect::<rusqlite::Result<_>>()?);
         }
         let sql = format!(
             "SELECT i.id, i.path FROM images i
@@ -237,8 +249,12 @@ impl Database {
 
     /// Images whose fingerprint hasn't been computed yet, oldest first.
     pub fn images_without_fingerprint(&self) -> Result<Vec<Image>> {
-        let mut stmt = self.conn.prepare("SELECT id, path FROM images WHERE hashes IS NULL ORDER BY id")?;
-        Ok(stmt.query_map([], |r| self.row_to_image(r))?.collect::<rusqlite::Result<_>>()?)
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, path FROM images WHERE hashes IS NULL ORDER BY id")?;
+        Ok(stmt
+            .query_map([], |r| self.row_to_image(r))?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     /// Images at most `max_distance` bits from `print` (see
@@ -251,8 +267,9 @@ impl Database {
         max_distance: u32,
         exclude: Option<ImageId>,
     ) -> Result<Vec<SimilarImage>> {
-        let mut stmt =
-            self.conn.prepare("SELECT id, path, hashes, width, height FROM images WHERE hashes IS NOT NULL")?;
+        let mut stmt = self.conn.prepare(
+            "SELECT id, path, hashes, width, height FROM images WHERE hashes IS NOT NULL",
+        )?;
         let mut found = Vec::new();
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
@@ -261,13 +278,24 @@ impl Database {
                 continue;
             }
             let hashes = Fingerprint::hashes_from_bytes(&row.get::<_, Vec<u8>>(2)?);
-            let fingerprint = Fingerprint { hashes, width: row.get(3)?, height: row.get(4)? };
+            let fingerprint = Fingerprint {
+                hashes,
+                width: row.get(3)?,
+                height: row.get(4)?,
+            };
             let distance = print.distance(&fingerprint);
             if distance > max_distance {
                 continue;
             }
-            let image = Image { id, path: self.resolve_stored(row.get(1)?) };
-            found.push(SimilarImage { image, fingerprint, distance });
+            let image = Image {
+                id,
+                path: self.resolve_stored(row.get(1)?),
+            };
+            found.push(SimilarImage {
+                image,
+                fingerprint,
+                distance,
+            });
         }
         found.sort_by_key(|s| (s.distance, s.image.id));
         Ok(found)
@@ -282,7 +310,9 @@ impl Database {
              WHERE it.image_id = ?1
              ORDER BY t.name",
         )?;
-        Ok(stmt.query_map([image.0], row_to_tag)?.collect::<rusqlite::Result<_>>()?)
+        Ok(stmt
+            .query_map([image.0], row_to_tag)?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     /// Replaces the tags of an image. Missing tags are created; tags left
@@ -297,7 +327,11 @@ impl Database {
     pub fn tag_by_name(&self, name: &str) -> Result<Option<Tag>> {
         Ok(self
             .conn
-            .query_row("SELECT id, name FROM tags WHERE name = ?1", [normalize_name(name)], row_to_tag)
+            .query_row(
+                "SELECT id, name FROM tags WHERE name = ?1",
+                [normalize_name(name)],
+                row_to_tag,
+            )
             .optional()?)
     }
 
@@ -309,7 +343,9 @@ impl Database {
              GROUP BY t.id
              ORDER BY t.name",
         )?;
-        Ok(stmt.query_map([], row_to_tag_count)?.collect::<rusqlite::Result<_>>()?)
+        Ok(stmt
+            .query_map([], row_to_tag_count)?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     /// Auto-completion: tags whose name starts with `prefix` (case-insensitive),
@@ -335,7 +371,11 @@ impl Database {
     pub fn related_tags(&self, filter: &[TagId]) -> Result<Vec<TagCount>> {
         if filter.is_empty() {
             let mut all = self.all_tags()?;
-            all.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.tag.name.cmp(&b.tag.name)));
+            all.sort_by(|a, b| {
+                b.count
+                    .cmp(&a.count)
+                    .then_with(|| a.tag.name.cmp(&b.tag.name))
+            });
             return Ok(all);
         }
         let n = filter.len();
@@ -366,8 +406,10 @@ impl Database {
         {
             return Err(Error::TagExists(existing.name));
         }
-        self.conn
-            .execute("UPDATE tags SET name = ?2 WHERE id = ?1", params![tag.0, new_name])?;
+        self.conn.execute(
+            "UPDATE tags SET name = ?2 WHERE id = ?1",
+            params![tag.0, new_name],
+        )?;
         Ok(())
     }
 
@@ -385,7 +427,11 @@ impl Database {
             )?;
             tx.execute("DELETE FROM tags WHERE id = ?1", [from.0])?;
         }
-        let tag = tx.query_row("SELECT id, name FROM tags WHERE id = ?1", [target.0], row_to_tag)?;
+        let tag = tx.query_row(
+            "SELECT id, name FROM tags WHERE id = ?1",
+            [target.0],
+            row_to_tag,
+        )?;
         tx.commit()?;
         Ok(tag)
     }
@@ -438,7 +484,9 @@ fn placeholders(n: usize) -> String {
 }
 
 fn escape_like(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+    s.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
 }
 
 /// Tags are stored trimmed and lowercased, whatever was typed.
@@ -468,9 +516,11 @@ fn lowercase_tags(conn: &Connection) -> Result<()> {
             continue;
         }
         let existing: Option<i64> = conn
-            .query_row("SELECT id FROM tags WHERE name = ?1 AND id != ?2", params![lower, tag.id.0], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT id FROM tags WHERE name = ?1 AND id != ?2",
+                params![lower, tag.id.0],
+                |r| r.get(0),
+            )
             .optional()?;
         match existing {
             Some(target) => {
@@ -482,7 +532,10 @@ fn lowercase_tags(conn: &Connection) -> Result<()> {
                 conn.execute("DELETE FROM tags WHERE id = ?1", [tag.id.0])?;
             }
             None => {
-                conn.execute("UPDATE tags SET name = ?2 WHERE id = ?1", params![tag.id.0, lower])?;
+                conn.execute(
+                    "UPDATE tags SET name = ?2 WHERE id = ?1",
+                    params![tag.id.0, lower],
+                )?;
             }
         }
     }
@@ -490,16 +543,23 @@ fn lowercase_tags(conn: &Connection) -> Result<()> {
 }
 
 fn path_to_str(path: &Path) -> Result<&str> {
-    path.to_str().ok_or_else(|| Error::NonUtf8Path(path.to_path_buf()))
+    path.to_str()
+        .ok_or_else(|| Error::NonUtf8Path(path.to_path_buf()))
 }
 
 /// `path` relative to `root` with `/` separators if it's inside it,
 /// otherwise unchanged.
 fn stored_form(path: &Path, root: &Path) -> Result<String> {
-    let Ok(relative) = path.strip_prefix(root) else { return Ok(path_to_str(path)?.to_owned()) };
+    let Ok(relative) = path.strip_prefix(root) else {
+        return Ok(path_to_str(path)?.to_owned());
+    };
     let parts = relative
         .components()
-        .map(|c| c.as_os_str().to_str().ok_or_else(|| Error::NonUtf8Path(path.to_path_buf())))
+        .map(|c| {
+            c.as_os_str()
+                .to_str()
+                .ok_or_else(|| Error::NonUtf8Path(path.to_path_buf()))
+        })
         .collect::<Result<Vec<_>>>()?;
     Ok(parts.join("/"))
 }
@@ -521,21 +581,35 @@ fn relativize_paths(conn: &Connection, root: &Path) -> Result<()> {
             path.canonicalize().ok().filter(|p| p.starts_with(root))
         };
         let Some(inside) = inside else { continue };
-        let Ok(relative) = stored_form(&inside, root) else { continue };
-        conn.execute("UPDATE OR IGNORE images SET path = ?2 WHERE id = ?1", params![id, relative])?;
+        let Ok(relative) = stored_form(&inside, root) else {
+            continue;
+        };
+        conn.execute(
+            "UPDATE OR IGNORE images SET path = ?2 WHERE id = ?1",
+            params![id, relative],
+        )?;
     }
     Ok(())
 }
 
 fn ensure_tag(conn: &Connection, name: &str) -> Result<TagId> {
-    conn.execute("INSERT INTO tags (name) VALUES (?1) ON CONFLICT(name) DO NOTHING", [name])?;
-    Ok(TagId(conn.query_row("SELECT id FROM tags WHERE name = ?1", [name], |r| r.get(0))?))
+    conn.execute(
+        "INSERT INTO tags (name) VALUES (?1) ON CONFLICT(name) DO NOTHING",
+        [name],
+    )?;
+    Ok(TagId(conn.query_row(
+        "SELECT id FROM tags WHERE name = ?1",
+        [name],
+        |r| r.get(0),
+    )?))
 }
 
 fn replace_tags(conn: &Connection, image: ImageId, tags: &[&str]) -> Result<()> {
     conn.execute("DELETE FROM image_tags WHERE image_id = ?1", [image.0])?;
     for name in tags {
-        let Ok(name) = normalize_tag(name) else { continue };
+        let Ok(name) = normalize_tag(name) else {
+            continue;
+        };
         let tag = ensure_tag(conn, &name)?;
         conn.execute(
             "INSERT OR IGNORE INTO image_tags (image_id, tag_id) VALUES (?1, ?2)",
@@ -554,16 +628,26 @@ fn delete_orphan_tags(conn: &Connection) -> Result<()> {
 }
 
 fn row_to_tag(r: &rusqlite::Row) -> rusqlite::Result<Tag> {
-    Ok(Tag { id: TagId(r.get(0)?), name: r.get(1)? })
+    Ok(Tag {
+        id: TagId(r.get(0)?),
+        name: r.get(1)?,
+    })
 }
 
 fn row_to_fingerprint(r: &rusqlite::Row) -> rusqlite::Result<Fingerprint> {
     let hashes = Fingerprint::hashes_from_bytes(&r.get::<_, Vec<u8>>(0)?);
-    Ok(Fingerprint { hashes, width: r.get(1)?, height: r.get(2)? })
+    Ok(Fingerprint {
+        hashes,
+        width: r.get(1)?,
+        height: r.get(2)?,
+    })
 }
 
 fn row_to_tag_count(r: &rusqlite::Row) -> rusqlite::Result<TagCount> {
-    Ok(TagCount { tag: row_to_tag(r)?, count: r.get::<_, i64>(2)? as u64 })
+    Ok(TagCount {
+        tag: row_to_tag(r)?,
+        count: r.get::<_, i64>(2)? as u64,
+    })
 }
 
 #[cfg(test)]
@@ -572,10 +656,14 @@ mod tests {
 
     fn db() -> Database {
         let mut db = Database::open_in_memory().unwrap();
-        db.add_image(Path::new("/p/cat1.jpg"), &["cat", "cute", "indoor"]).unwrap();
-        db.add_image(Path::new("/p/cat2.jpg"), &["cat", "outdoor"]).unwrap();
-        db.add_image(Path::new("/p/dog.jpg"), &["dog", "cute", "outdoor"]).unwrap();
-        db.add_image(Path::new("/p/tree.jpg"), &["tree", "outdoor"]).unwrap();
+        db.add_image(Path::new("/p/cat1.jpg"), &["cat", "cute", "indoor"])
+            .unwrap();
+        db.add_image(Path::new("/p/cat2.jpg"), &["cat", "outdoor"])
+            .unwrap();
+        db.add_image(Path::new("/p/dog.jpg"), &["dog", "cute", "outdoor"])
+            .unwrap();
+        db.add_image(Path::new("/p/tree.jpg"), &["tree", "outdoor"])
+            .unwrap();
         db
     }
 
@@ -584,11 +672,16 @@ mod tests {
     }
 
     fn names(images: &[Image]) -> Vec<&str> {
-        images.iter().map(|i| i.path.file_stem().unwrap().to_str().unwrap()).collect()
+        images
+            .iter()
+            .map(|i| i.path.file_stem().unwrap().to_str().unwrap())
+            .collect()
     }
 
     fn tag_counts(tags: &[TagCount]) -> Vec<(&str, u64)> {
-        tags.iter().map(|t| (t.tag.name.as_str(), t.count)).collect()
+        tags.iter()
+            .map(|t| (t.tag.name.as_str(), t.count))
+            .collect()
     }
 
     fn tag_names(tags: &[Tag]) -> Vec<&str> {
@@ -598,7 +691,10 @@ mod tests {
     #[test]
     fn empty_filter_returns_all() {
         let db = db();
-        assert_eq!(names(&db.images_with_tags(&[]).unwrap()), ["cat1", "cat2", "dog", "tree"]);
+        assert_eq!(
+            names(&db.images_with_tags(&[]).unwrap()),
+            ["cat1", "cat2", "dog", "tree"]
+        );
     }
 
     #[test]
@@ -607,17 +703,28 @@ mod tests {
         let f = [tag(&db, "cute"), tag(&db, "outdoor")];
         assert_eq!(names(&db.images_with_tags(&f).unwrap()), ["dog"]);
         let f = [tag(&db, "outdoor")];
-        assert_eq!(names(&db.images_with_tags(&f).unwrap()), ["cat2", "dog", "tree"]);
+        assert_eq!(
+            names(&db.images_with_tags(&f).unwrap()),
+            ["cat2", "dog", "tree"]
+        );
     }
 
     #[test]
     fn related_tags_come_from_matching_images() {
         let db = db();
         let related = db.related_tags(&[tag(&db, "cat")]).unwrap();
-        assert_eq!(tag_counts(&related), [("cute", 1), ("indoor", 1), ("outdoor", 1)]);
+        assert_eq!(
+            tag_counts(&related),
+            [("cute", 1), ("indoor", 1), ("outdoor", 1)]
+        );
         let related = db.related_tags(&[tag(&db, "outdoor")]).unwrap();
-        assert_eq!(tag_counts(&related), [("cat", 1), ("cute", 1), ("dog", 1), ("tree", 1)]);
-        let related = db.related_tags(&[tag(&db, "outdoor"), tag(&db, "cute")]).unwrap();
+        assert_eq!(
+            tag_counts(&related),
+            [("cat", 1), ("cute", 1), ("dog", 1), ("tree", 1)]
+        );
+        let related = db
+            .related_tags(&[tag(&db, "outdoor"), tag(&db, "cute")])
+            .unwrap();
         assert_eq!(tag_counts(&related), [("dog", 1)]);
     }
 
@@ -634,7 +741,9 @@ mod tests {
     #[test]
     fn tag_names_are_case_insensitive_and_trimmed() {
         let mut db = db();
-        let id = db.add_image(Path::new("/p/x.jpg"), &["  CAT ", "", "Cat"]).unwrap();
+        let id = db
+            .add_image(Path::new("/p/x.jpg"), &["  CAT ", "", "Cat"])
+            .unwrap();
         let tags = db.tags_of(id).unwrap();
         assert_eq!(tags.len(), 1);
         assert_eq!(tags[0].id, tag(&db, "cat"));
@@ -644,9 +753,14 @@ mod tests {
     #[test]
     fn tags_are_stored_lowercase() {
         let mut db = db();
-        let id = db.add_image(Path::new("/p/x.jpg"), &["Ação", "ÉCOLE"]).unwrap();
+        let id = db
+            .add_image(Path::new("/p/x.jpg"), &["Ação", "ÉCOLE"])
+            .unwrap();
         assert_eq!(tag_names(&db.tags_of(id).unwrap()), ["ação", "école"]);
-        assert_eq!(db.move_tag(tag(&db, "ação"), "Ünïcode").unwrap().name, "ünïcode");
+        assert_eq!(
+            db.move_tag(tag(&db, "ação"), "Ünïcode").unwrap().name,
+            "ünïcode"
+        );
         assert_eq!(db.complete_tag("ÜN", 5).unwrap()[0].tag.name, "ünïcode");
     }
 
@@ -675,9 +789,18 @@ mod tests {
     fn re_adding_an_image_replaces_its_tags() {
         let mut db = db();
         let a = db.add_image(Path::new("/p/tree.jpg"), &["plant"]).unwrap();
-        assert_eq!(db.image_by_path(Path::new("/p/tree.jpg")).unwrap().unwrap().id, a);
+        assert_eq!(
+            db.image_by_path(Path::new("/p/tree.jpg"))
+                .unwrap()
+                .unwrap()
+                .id,
+            a
+        );
         assert_eq!(db.images_with_tags(&[]).unwrap().len(), 4);
-        assert!(db.tag_by_name("tree").unwrap().is_none(), "orphan tag removed");
+        assert!(
+            db.tag_by_name("tree").unwrap().is_none(),
+            "orphan tag removed"
+        );
     }
 
     #[test]
@@ -689,7 +812,10 @@ mod tests {
         assert!(matches!(db.rename_tag(t, "dog"), Err(Error::TagExists(_))));
         assert!(matches!(db.rename_tag(t, "  "), Err(Error::EmptyTag)));
         db.rename_tag(t, " Adorable ").unwrap(); // renaming to itself is fine
-        assert_eq!(db.tag_by_name("ADORABLE").unwrap().unwrap().name, "adorable");
+        assert_eq!(
+            db.tag_by_name("ADORABLE").unwrap().unwrap().name,
+            "adorable"
+        );
     }
 
     #[test]
@@ -699,7 +825,10 @@ mod tests {
         let target = db.move_tag(cat, "cute").unwrap();
         assert_eq!(target.name, "cute");
         assert!(db.tag_by_name("cat").unwrap().is_none());
-        assert_eq!(names(&db.images_with_tags(&[target.id]).unwrap()), ["cat1", "cat2", "dog"]);
+        assert_eq!(
+            names(&db.images_with_tags(&[target.id]).unwrap()),
+            ["cat1", "cat2", "dog"]
+        );
     }
 
     #[test]
@@ -715,7 +844,10 @@ mod tests {
         let tree = db.image_by_path(Path::new("/p/tree.jpg")).unwrap().unwrap();
         db.remove_image(tree.id).unwrap();
         assert!(db.tag_by_name("tree").unwrap().is_none());
-        assert_eq!(db.images_with_tags(&[tag(&db, "outdoor")]).unwrap().len(), 2);
+        assert_eq!(
+            db.images_with_tags(&[tag(&db, "outdoor")]).unwrap().len(),
+            2
+        );
     }
 
     #[test]
@@ -738,7 +870,12 @@ mod tests {
             .unwrap();
         assert_eq!(stored, ["sub/a.png", "/elsewhere/b.png"]);
 
-        let paths: Vec<PathBuf> = db.images_with_tags(&[]).unwrap().into_iter().map(|i| i.path).collect();
+        let paths: Vec<PathBuf> = db
+            .images_with_tags(&[])
+            .unwrap()
+            .into_iter()
+            .map(|i| i.path)
+            .collect();
         assert_eq!(paths, [inside.clone(), PathBuf::from("/elsewhere/b.png")]);
         assert!(db.image_by_path(&inside).unwrap().is_some());
     }
@@ -753,7 +890,11 @@ mod tests {
             let conn = Connection::open(&file).unwrap();
             conn.execute_batch(SCHEMA).unwrap();
             conn.pragma_update(None, "user_version", 2).unwrap();
-            conn.execute("INSERT INTO images (id, path) VALUES (1, ?1), (2, '/other/b.jpg')", [&inside]).unwrap();
+            conn.execute(
+                "INSERT INTO images (id, path) VALUES (1, ?1), (2, '/other/b.jpg')",
+                [&inside],
+            )
+            .unwrap();
         }
         let db = Database::open(&file).unwrap();
         let stored: Vec<String> = db
@@ -765,23 +906,46 @@ mod tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(stored, ["pics/a.jpg", "/other/b.jpg"]);
-        assert_eq!(db.image(ImageId(1)).unwrap().unwrap().path, PathBuf::from(inside));
+        assert_eq!(
+            db.image(ImageId(1)).unwrap().unwrap().path,
+            PathBuf::from(inside)
+        );
     }
 
     #[test]
     fn similar_images_are_found_by_hash_distance() {
         let mut db = db();
-        let ids: Vec<ImageId> = db.images_with_tags(&[]).unwrap().iter().map(|i| i.id).collect();
-        let print = |hash| Fingerprint { hashes: vec![hash], width: 10, height: 20 };
+        let ids: Vec<ImageId> = db
+            .images_with_tags(&[])
+            .unwrap()
+            .iter()
+            .map(|i| i.id)
+            .collect();
+        let print = |hash| Fingerprint {
+            hashes: vec![hash],
+            width: 10,
+            height: 20,
+        };
         db.set_fingerprint(ids[0], &print(0)).unwrap();
         db.set_fingerprint(ids[1], &print(0b111)).unwrap();
         db.set_fingerprint(ids[2], &print(u64::MAX)).unwrap();
         // ids[3] has no fingerprint.
         assert_eq!(db.fingerprint(ids[1]).unwrap(), Some(print(0b111)));
         assert_eq!(db.fingerprint(ids[3]).unwrap(), None);
-        assert_eq!(db.images_without_fingerprint().unwrap().iter().map(|i| i.id).collect::<Vec<_>>(), [ids[3]]);
+        assert_eq!(
+            db.images_without_fingerprint()
+                .unwrap()
+                .iter()
+                .map(|i| i.id)
+                .collect::<Vec<_>>(),
+            [ids[3]]
+        );
 
-        let two = Fingerprint { hashes: vec![0xffff_ffff, 0b1], width: 1, height: 1 };
+        let two = Fingerprint {
+            hashes: vec![0xffff_ffff, 0b1],
+            width: 1,
+            height: 1,
+        };
         let found = db.similar_images(&two, 10, None).unwrap();
         let found: Vec<_> = found.iter().map(|s| (s.image.id, s.distance)).collect();
         assert_eq!(found, [(ids[0], 1), (ids[1], 2)]);
@@ -802,12 +966,20 @@ mod tests {
             let conn = Connection::open(&file).unwrap();
             conn.execute_batch(SCHEMA).unwrap();
             conn.pragma_update(None, "user_version", 3).unwrap();
-            conn.execute("INSERT INTO images (id, path) VALUES (1, 'a.jpg'), (2, 'b.jpg')", []).unwrap();
+            conn.execute(
+                "INSERT INTO images (id, path) VALUES (1, 'a.jpg'), (2, 'b.jpg')",
+                [],
+            )
+            .unwrap();
         }
         {
             let db = Database::open(&file).unwrap();
             assert_eq!(db.images_without_fingerprint().unwrap().len(), 2);
-            let print = Fingerprint { hashes: vec![u64::MAX, 3], width: 1, height: 2 };
+            let print = Fingerprint {
+                hashes: vec![u64::MAX, 3],
+                width: 1,
+                height: 2,
+            };
             db.set_fingerprint(ImageId(1), &print).unwrap();
             assert_eq!(db.fingerprint(ImageId(1)).unwrap(), Some(print));
         }
@@ -830,7 +1002,10 @@ mod tests {
     fn reopening_a_file_keeps_data() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("lib.tagallery");
-        Database::open(&file).unwrap().add_image(Path::new("/a.png"), &["x"]).unwrap();
+        Database::open(&file)
+            .unwrap()
+            .add_image(Path::new("/a.png"), &["x"])
+            .unwrap();
         let db = Database::open(&file).unwrap();
         assert_eq!(db.images_with_tags(&[]).unwrap().len(), 1);
     }

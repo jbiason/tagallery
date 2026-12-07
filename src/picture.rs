@@ -64,16 +64,25 @@ pub fn load(path: &Path, max_side: u32) -> Result<Picture> {
         Some(ImageFormat::Gif) => animation(GifDecoder::new(BufReader::new(File::open(path)?))?)?,
         Some(ImageFormat::WebP) => {
             let decoder = WebPDecoder::new(BufReader::new(File::open(path)?))?;
-            if decoder.has_animation() { animation(decoder)? } else { Vec::new() }
+            if decoder.has_animation() {
+                animation(decoder)?
+            } else {
+                Vec::new()
+            }
         }
         _ => Vec::new(),
     };
     let frames = if frames.len() > 1 {
         frames
     } else {
-        vec![Frame { image: decode_oriented(path)?.into_rgba8(), delay: Duration::ZERO }]
+        vec![Frame {
+            image: decode_oriented(path)?.into_rgba8(),
+            delay: Duration::ZERO,
+        }]
     };
-    Ok(Picture { frames: frames.into_iter().map(|f| fit(f, max_side)).collect() })
+    Ok(Picture {
+        frames: frames.into_iter().map(|f| fit(f, max_side)).collect(),
+    })
 }
 
 /// The frames of a GIF or animated WebP, decoded one at a time as they're
@@ -81,7 +90,9 @@ pub fn load(path: &Path, max_side: u32) -> Result<Picture> {
 pub fn frames(path: &Path) -> Result<Option<Frames<'static>>> {
     let reader = image::ImageReader::open(path)?.with_guessed_format()?;
     Ok(match reader.format() {
-        Some(ImageFormat::Gif) => Some(GifDecoder::new(BufReader::new(File::open(path)?))?.into_frames()),
+        Some(ImageFormat::Gif) => {
+            Some(GifDecoder::new(BufReader::new(File::open(path)?))?.into_frames())
+        }
         Some(ImageFormat::WebP) => {
             let decoder = WebPDecoder::new(BufReader::new(File::open(path)?))?;
             decoder.has_animation().then(|| decoder.into_frames())
@@ -92,7 +103,9 @@ pub fn frames(path: &Path) -> Result<Option<Frames<'static>>> {
 
 /// Decodes a still image with its EXIF orientation applied.
 pub fn decode_oriented(path: &Path) -> Result<DynamicImage> {
-    let mut decoder = image::ImageReader::open(path)?.with_guessed_format()?.into_decoder()?;
+    let mut decoder = image::ImageReader::open(path)?
+        .with_guessed_format()?
+        .into_decoder()?;
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
@@ -107,8 +120,15 @@ fn animation<'a>(decoder: impl AnimationDecoder<'a>) -> Result<Vec<Frame>> {
         .map(|f| {
             let (num, den) = f.delay().numer_denom_ms();
             let delay = Duration::from_secs_f64(f64::from(num) / f64::from(den.max(1)) / 1000.0);
-            let delay = if delay < MIN_FRAME_DELAY { DEFAULT_FRAME_DELAY } else { delay };
-            Frame { image: f.into_buffer(), delay }
+            let delay = if delay < MIN_FRAME_DELAY {
+                DEFAULT_FRAME_DELAY
+            } else {
+                delay
+            };
+            Frame {
+                image: f.into_buffer(),
+                delay,
+            }
         })
         .collect())
 }
@@ -119,14 +139,22 @@ fn fit(frame: Frame, max_side: u32) -> Frame {
         return frame;
     }
     let scale = f64::from(max_side) / f64::from(w.max(h));
-    let (nw, nh) = (((f64::from(w) * scale) as u32).max(1), ((f64::from(h) * scale) as u32).max(1));
-    Frame { image: image::imageops::resize(&frame.image, nw, nh, FilterType::CatmullRom), ..frame }
+    let (nw, nh) = (
+        ((f64::from(w) * scale) as u32).max(1),
+        ((f64::from(h) * scale) as u32).max(1),
+    );
+    Frame {
+        image: image::imageops::resize(&frame.image, nw, nh, FilterType::CatmullRom),
+        ..frame
+    }
 }
 
 /// Width and height from the file's header, swapped for EXIF orientations
 /// that rotate by 90°. The pixels aren't decoded.
 pub fn dimensions(path: &Path) -> Result<(u32, u32)> {
-    let mut decoder = image::ImageReader::open(path)?.with_guessed_format()?.into_decoder()?;
+    let mut decoder = image::ImageReader::open(path)?
+        .with_guessed_format()?
+        .into_decoder()?;
     let (width, height) = decoder.dimensions();
     let rotated = matches!(
         decoder.orientation()?,
@@ -135,7 +163,11 @@ pub fn dimensions(path: &Path) -> Result<(u32, u32)> {
             | image::metadata::Orientation::Rotate90FlipH
             | image::metadata::Orientation::Rotate270FlipH
     );
-    Ok(if rotated { (height, width) } else { (width, height) })
+    Ok(if rotated {
+        (height, width)
+    } else {
+        (width, height)
+    })
 }
 
 /// What the viewer shows next to the file name: dimensions and file size,
@@ -143,7 +175,11 @@ pub fn dimensions(path: &Path) -> Result<(u32, u32)> {
 pub fn summary(path: &Path) -> String {
     let dimensions = dimensions(path).ok().map(|(w, h)| format!("{w}×{h}"));
     let size = std::fs::metadata(path).ok().map(|m| file_size(m.len()));
-    dimensions.into_iter().chain(size).collect::<Vec<_>>().join(", ")
+    dimensions
+        .into_iter()
+        .chain(size)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// A file size in bytes, KB, MB or GB (of 1024).
@@ -159,7 +195,11 @@ pub fn file_size(bytes: u64) -> String {
         unit += 1;
     }
     // Whole kilobytes; one decimal for the larger units.
-    if unit == 0 { format!("{} KB", size.round()) } else { format!("{size:.1} {}", UNITS[unit]) }
+    if unit == 0 {
+        format!("{} KB", size.round())
+    } else {
+        format!("{size:.1} {}", UNITS[unit])
+    }
 }
 
 #[cfg(test)]
@@ -218,8 +258,13 @@ mod tests {
             let mut enc = GifEncoder::new(File::create(&path).unwrap());
             for (color, ms) in [(255, 50), (0, 0)] {
                 let img = RgbaImage::from_pixel(10, 10, Rgba([color, 0, 0, 255]));
-                enc.encode_frame(image::Frame::from_parts(img, 0, 0, Delay::from_numer_denom_ms(ms, 1)))
-                    .unwrap();
+                enc.encode_frame(image::Frame::from_parts(
+                    img,
+                    0,
+                    0,
+                    Delay::from_numer_denom_ms(ms, 1),
+                ))
+                .unwrap();
             }
         }
         let pic = load(&path, 4096).unwrap();

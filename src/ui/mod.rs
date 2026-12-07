@@ -16,18 +16,18 @@ mod thumbnails;
 mod vaults;
 mod viewer;
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
-use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Key, Modifiers};
 use tagallery::add_queue::{AddQueue, Handled};
 use tagallery::background::{FolderScan, IndexProgress, Indexer, ScanOutcome};
 use tagallery::db::ImageId;
 use tagallery::gallery::Gallery;
-use tagallery::picture;
 use tagallery::library::{IMAGE_EXTENSIONS, Library, Removal, ScanCandidate};
+use tagallery::picture;
 use tagallery::tag_editor::TagEditor;
 use tagallery::workers::Notify;
 
@@ -124,7 +124,9 @@ fn repaint(ctx: &egui::Context) -> Notify {
 
 /// The info bar's height, grown with the text size.
 fn overlay_bar_height(ui: &egui::Ui) -> f32 {
-    fonts::scaled(ui, OVERLAY_BAR_HEIGHT).size.max(OVERLAY_BAR_HEIGHT)
+    fonts::scaled(ui, OVERLAY_BAR_HEIGHT)
+        .size
+        .max(OVERLAY_BAR_HEIGHT)
 }
 
 pub struct App {
@@ -211,8 +213,17 @@ impl App {
 
     /// Picks up the indexer's progress; reports when it's done.
     fn poll_indexer(&mut self) {
-        let Some(indexer) = &mut self.indexer else { return };
-        let Some(IndexProgress { done, total, failed }) = indexer.poll() else { return };
+        let Some(indexer) = &mut self.indexer else {
+            return;
+        };
+        let Some(IndexProgress {
+            done,
+            total,
+            failed,
+        }) = indexer.poll()
+        else {
+            return;
+        };
         self.indexer = None;
         if total > 0 && self.status.is_none() {
             let mut status = format!("Indexed {} image(s) for similarity search.", done - failed);
@@ -279,14 +290,19 @@ impl App {
         }
         let (tx, rx) = mpsc::channel();
         // Images must be in the library folder, so start there.
-        let dir = self.last_dir.clone().or_else(|| Some(self.library.root().to_path_buf()));
+        let dir = self
+            .last_dir
+            .clone()
+            .or_else(|| Some(self.library.root().to_path_buf()));
         let ctx = self.ctx.clone();
         thread::spawn(move || {
             // Portal filters are case-sensitive globs, so `*.jpg` alone would
             // hide `photo.JPG`; list both cases. "All files" is a fallback for
             // anything else (unsupported picks are skipped and reported).
-            let extensions: Vec<String> =
-                IMAGE_EXTENSIONS.iter().flat_map(|e| [e.to_string(), e.to_uppercase()]).collect();
+            let extensions: Vec<String> = IMAGE_EXTENSIONS
+                .iter()
+                .flat_map(|e| [e.to_string(), e.to_uppercase()])
+                .collect();
             let mut dialog = rfd::FileDialog::new();
             if let Some(dir) = dir {
                 dialog = dialog.set_directory(dir);
@@ -304,7 +320,14 @@ impl App {
             ctx.request_repaint();
         });
         self.picker = Some(rx);
-        self.status = Some(if folder { "Choosing a folder…" } else { "Choosing images…" }.into());
+        self.status = Some(
+            if folder {
+                "Choosing a folder…"
+            } else {
+                "Choosing images…"
+            }
+            .into(),
+        );
     }
 
     fn poll_picker(&mut self) {
@@ -323,16 +346,23 @@ impl App {
         let paths = match picked {
             Picked::Files(paths) => paths,
             Picked::Folder(folder) => {
-                self.last_dir = folder.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+                self.last_dir = folder
+                    .as_deref()
+                    .and_then(Path::parent)
+                    .map(Path::to_path_buf);
                 self.folder = folder;
                 return;
             }
         };
-        let Some(paths) = paths.filter(|p| !p.is_empty()) else { return };
+        let Some(paths) = paths.filter(|p| !p.is_empty()) else {
+            return;
+        };
         self.last_dir = paths[0].parent().map(Path::to_path_buf);
 
         let result = self.library.candidates(&paths);
-        let Some(sorted) = self.report(result) else { return };
+        let Some(sorted) = self.report(result) else {
+            return;
+        };
         if let Some(report) = sorted.report(self.library.root()) {
             self.status = Some(report);
         }
@@ -385,7 +415,12 @@ impl App {
     /// big folder doesn't freeze the window.
     fn start_scan(&mut self, folder: PathBuf, recursive: bool) {
         self.status = Some(format!("Scanning {}…", folder.display()));
-        self.scan = Some(FolderScan::start(&self.db_path, folder, recursive, repaint(&self.ctx)));
+        self.scan = Some(FolderScan::start(
+            &self.db_path,
+            folder,
+            recursive,
+            repaint(&self.ctx),
+        ));
     }
 
     /// Picks up a finished scan, waiting while another dialog is open so the
@@ -395,8 +430,15 @@ impl App {
         if self.dialog_open() {
             return;
         }
-        let Some(ScanOutcome { found, warnings }) = scan.poll() else { return };
-        let folder = self.scan.take().expect("scan present").folder().to_path_buf();
+        let Some(ScanOutcome { found, warnings }) = scan.poll() else {
+            return;
+        };
+        let folder = self
+            .scan
+            .take()
+            .expect("scan present")
+            .folder()
+            .to_path_buf();
         let mut status = match &found {
             Err(e) => format!("Error: {e}"),
             Ok(found) if found.is_empty() => format!("No new images in {}.", folder.display()),
@@ -422,7 +464,9 @@ impl App {
                 self.tool = None;
                 return;
             }
-            tag_tools::Outcome::Change(change) => (self.library.change_tag(&change), change.done_message()),
+            tag_tools::Outcome::Change(change) => {
+                (self.library.change_tag(&change), change.done_message())
+            }
         };
         if self.report(result).is_none() {
             // Keep the dialog open, ready to fix the name; the error is in
@@ -465,7 +509,8 @@ impl App {
             ui.horizontal(|ui| {
                 let n = self.gallery.images().len();
                 ui.label(format!("{n} image{}", if n == 1 { "" } else { "s" }));
-                if let Some(IndexProgress { done, total, .. }) = self.indexer.as_ref().map(Indexer::progress)
+                if let Some(IndexProgress { done, total, .. }) =
+                    self.indexer.as_ref().map(Indexer::progress)
                     && total > 0
                 {
                     ui.separator();
@@ -508,7 +553,9 @@ impl App {
     // --------------------------------------------------------- full view
 
     fn full_view_ui(&mut self, ui: &mut egui::Ui) {
-        let Some(index) = self.gallery.selected_index() else { return };
+        let Some(index) = self.gallery.selected_index() else {
+            return;
+        };
         let images = self.gallery.images();
         let path = images[index].path.clone();
         let neighbours: Vec<&Path> = [index.checked_sub(1), Some(index + 1)]
@@ -518,11 +565,13 @@ impl App {
             .collect();
         self.viewer.focus(ui.ctx(), &path, &neighbours);
 
-        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-            self.viewer.show(ui, &path, &mut self.thumbs);
-            let bar_visible = self.overlay(ui, index);
-            self.tag_strip(ui, index, bar_visible);
-        });
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                self.viewer.show(ui, &path, &mut self.thumbs);
+                let bar_visible = self.overlay(ui, index);
+                self.tag_strip(ui, index, bar_visible);
+            });
 
         if !self.dialog_open() {
             self.full_view_keys(ui.ctx());
@@ -541,7 +590,8 @@ impl App {
             self.gallery.open(0);
         }
         if pressed(Key::End) {
-            self.gallery.open(self.gallery.images().len().saturating_sub(1));
+            self.gallery
+                .open(self.gallery.images().len().saturating_sub(1));
         }
         let copy = ctx.input_mut(|i| {
             let copy = i.events.iter().any(|e| matches!(e, egui::Event::Copy));
@@ -620,11 +670,21 @@ impl App {
     fn replace(&mut self, existing: ImageId, how: Removal) {
         let Some(adding) = &self.adding else { return };
         let incoming = adding.current().to_path_buf();
-        let old = self.library.db().image(existing).ok().flatten().map(|i| i.path);
+        let old = self
+            .library
+            .db()
+            .image(existing)
+            .ok()
+            .flatten()
+            .map(|i| i.path);
         let prepared = self.fingerprints.take_prepared(&incoming);
         let result = self.library.replace(existing, &incoming, how, prepared);
         if let Err(tagallery::Error::Trash { path, reason }) = result {
-            self.confirm_delete = Some(PendingDelete { path, reason, from: DeleteFrom::Replacing(existing) });
+            self.confirm_delete = Some(PendingDelete {
+                path,
+                reason,
+                from: DeleteFrom::Replacing(existing),
+            });
             return;
         }
         let warnings = self.library.take_warnings();
@@ -648,15 +708,27 @@ impl App {
 
     /// Asks whether to delete a file for good after the trash failed.
     fn confirm_delete_ui(&mut self, ctx: &egui::Context) {
-        let Some(pending) = &self.confirm_delete else { return };
+        let Some(pending) = &self.confirm_delete else {
+            return;
+        };
         let mut confirmed = false;
         let mut cancelled = false;
         let modal = egui::Modal::new(egui::Id::unique("confirm-delete")).show(ctx, |ui| {
             ui.set_width(420.0);
             ui.heading("Delete permanently?");
             ui.add_space(8.0);
-            let name = pending.path.file_name().unwrap_or_default().to_string_lossy();
-            ui.add(egui::Label::new(format!("{name} couldn't be moved to the trash: {}", pending.reason)).wrap());
+            let name = pending
+                .path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy();
+            ui.add(
+                egui::Label::new(format!(
+                    "{name} couldn't be moved to the trash: {}",
+                    pending.reason
+                ))
+                .wrap(),
+            );
             ui.add_space(4.0);
             ui.label("Delete it permanently instead? This can't be undone.");
             ui.separator();
@@ -681,7 +753,9 @@ impl App {
     }
 
     fn similar_ui(&mut self, ctx: &egui::Context) {
-        let Some(dialog) = &mut self.similar else { return };
+        let Some(dialog) = &mut self.similar else {
+            return;
+        };
         let images = self.gallery.images();
         let in_gallery = |id| images.iter().any(|i| i.id == id);
         let shown = dialog.show(
@@ -718,25 +792,47 @@ impl App {
         if idle > OVERLAY_SECONDS && !self.dialog_open() {
             return false;
         }
-        ui.ctx().request_repaint_after_secs(OVERLAY_SECONDS - idle + 0.05);
+        ui.ctx()
+            .request_repaint_after_secs(OVERLAY_SECONDS - idle + 0.05);
 
         let path = self.gallery.images()[index].path.clone();
-        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         let total = self.gallery.images().len();
-        if self.open_summary.as_ref().is_none_or(|(cached, _)| *cached != path) {
+        if self
+            .open_summary
+            .as_ref()
+            .is_none_or(|(cached, _)| *cached != path)
+        {
             let summary = picture::summary(&path);
             self.open_summary = Some((path, summary));
         }
         let summary = &self.open_summary.as_ref().expect("just set").1;
-        let name = if summary.is_empty() { name } else { format!("{name} ({summary})") };
+        let name = if summary.is_empty() {
+            name
+        } else {
+            format!("{name} ({summary})")
+        };
 
         let rect = ui.max_rect();
-        let bar = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - overlay_bar_height(ui)), rect.max);
+        let bar = egui::Rect::from_min_max(
+            egui::pos2(rect.left(), rect.bottom() - overlay_bar_height(ui)),
+            rect.max,
+        );
         let painter = ui.painter();
         painter.rect_filled(bar, 0.0, egui::Color32::from_black_alpha(170));
         let font = fonts::scaled(ui, 14.0);
         let left = format!("{name}   {}/{total}", index + 1);
-        painter.text(bar.left_center() + egui::vec2(12.0, 0.0), egui::Align2::LEFT_CENTER, left, font.clone(), egui::Color32::WHITE);
+        painter.text(
+            bar.left_center() + egui::vec2(12.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            left,
+            font.clone(),
+            egui::Color32::WHITE,
+        );
         painter.text(
             bar.right_center() - egui::vec2(12.0, 0.0),
             egui::Align2::RIGHT_CENTER,
@@ -782,7 +878,11 @@ impl App {
     }
 
     fn tags_of(&mut self, id: ImageId) -> &[String] {
-        if self.open_tags.as_ref().is_none_or(|(cached, _)| *cached != id) {
+        if self
+            .open_tags
+            .as_ref()
+            .is_none_or(|(cached, _)| *cached != id)
+        {
             let tags = self.library.db().tags_of(id).unwrap_or_default();
             self.open_tags = Some((id, tags.into_iter().map(|t| t.name).collect()));
         }
@@ -804,10 +904,16 @@ impl App {
     // ----------------------------------------------------------- dialogs
 
     fn start_editing(&mut self) {
-        let Some(image) = self.gallery.selected().cloned() else { return };
+        let Some(image) = self.gallery.selected().cloned() else {
+            return;
+        };
         let tags = self.tags_of(image.id).to_vec();
         let dialog = TagDialog::new("Edit tags".into(), TagEditor::new(tags), false);
-        self.editing = Some(EditTags { image: image.id, path: image.path, dialog });
+        self.editing = Some(EditTags {
+            image: image.id,
+            path: image.path,
+            dialog,
+        });
     }
 
     /// What the tag dialogs read from and draw with.
@@ -823,10 +929,14 @@ impl App {
     }
 
     fn editing_ui(&mut self, ctx: &egui::Context) {
-        let Some(mut edit) = self.editing.take() else { return };
+        let Some(mut edit) = self.editing.take() else {
+            return;
+        };
         let shown = edit.dialog.show(ctx, &edit.path, true, None, self.env());
         self.editing = Some(edit);
-        let Some(edit) = &mut self.editing else { return };
+        let Some(edit) = &mut self.editing else {
+            return;
+        };
         match shown {
             Outcome::Pending => return,
             Outcome::Save => {
@@ -855,14 +965,21 @@ impl App {
         if self.confirm_delete.is_some() {
             return; // the confirmation is about this dialog's image
         }
-        let Some(mut adding) = self.adding.take() else { return };
+        let Some(mut adding) = self.adding.take() else {
+            return;
+        };
         let path = adding.current().to_path_buf();
         let next = adding.queue.upcoming().map(|c| c.path.clone());
         // Decoding is done in the background while the tags are chosen, so
         // saving only has to write the results.
-        let upcoming: Vec<&Path> = [Some(path.as_path()), next.as_deref()].into_iter().flatten().collect();
+        let upcoming: Vec<&Path> = [Some(path.as_path()), next.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
         self.fingerprints.prepare(&upcoming);
-        let shown = adding.dialog.show(ctx, &path, false, next.as_deref(), self.env());
+        let shown = adding
+            .dialog
+            .show(ctx, &path, false, next.as_deref(), self.env());
         let tags = adding.dialog.editor.tags().to_vec();
         let cancelled = adding.queue.cancelled_summary();
         self.adding = Some(adding);
@@ -900,7 +1017,9 @@ impl App {
     /// Records what happened to the image being added and moves on to the
     /// next one, or ends the queue with a summary.
     fn next_in_queue(&mut self, handled: Handled) {
-        let Some(adding) = &mut self.adding else { return };
+        let Some(adding) = &mut self.adding else {
+            return;
+        };
         if !adding.advance(handled) {
             self.status = Some(format!("{}.", adding.queue.summary()));
             self.adding = None;

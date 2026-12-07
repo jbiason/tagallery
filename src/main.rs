@@ -35,7 +35,9 @@ fn main() -> anyhow::Result<()> {
         None if vaults.list().len() == 1 => Some(vaults.list()[0].clone()),
         None => None,
     };
-    let db_path = db_path.map(|p| std::path::absolute(vaults::db_file(&p))).transpose()?;
+    let db_path = db_path
+        .map(|p| std::path::absolute(vaults::db_file(&p)))
+        .transpose()?;
 
     let opened = match db_path {
         Some(path) => Some((open_library(&path)?, path)),

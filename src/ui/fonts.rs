@@ -40,8 +40,20 @@ pub fn install_system_fonts(ctx: &egui::Context) {
     let mut fallback_db = None;
     let mut fonts = FontDefinitions::default();
     let wanted = [
-        (sans.as_ref(), "sans-serif", fontdb::Family::SansSerif, FontFamily::Proportional, "system-sans"),
-        (mono.as_ref(), "monospace", fontdb::Family::Monospace, FontFamily::Monospace, "system-mono"),
+        (
+            sans.as_ref(),
+            "sans-serif",
+            fontdb::Family::SansSerif,
+            FontFamily::Proportional,
+            "system-sans",
+        ),
+        (
+            mono.as_ref(),
+            "monospace",
+            fontdb::Family::Monospace,
+            FontFamily::Monospace,
+            "system-mono",
+        ),
     ];
     for (desktop, generic, db_family, egui_family, name) in wanted {
         let data = desktop
@@ -57,7 +69,11 @@ pub fn install_system_fonts(ctx: &egui::Context) {
             });
         let Some(data) = data else { continue };
         fonts.font_data.insert(name.to_owned(), Arc::new(data));
-        fonts.families.entry(egui_family).or_default().insert(0, name.to_owned());
+        fonts
+            .families
+            .entry(egui_family)
+            .or_default()
+            .insert(0, name.to_owned());
     }
     ctx.set_fonts(fonts);
 
@@ -78,11 +94,17 @@ pub fn scaled(ui: &egui::Ui, size: f32) -> FontId {
 
 /// Scales egui's default text styles so Body is `body` (Small, Button and
 /// Heading keep their proportions to it) and Monospace is `mono`.
-fn apply_sizes(styles: &mut std::collections::BTreeMap<TextStyle, FontId>, body: Option<f32>, mono: Option<f32>) {
+fn apply_sizes(
+    styles: &mut std::collections::BTreeMap<TextStyle, FontId>,
+    body: Option<f32>,
+    mono: Option<f32>,
+) {
     let defaults = egui::style::default_text_styles();
     let scale = body.map_or(1.0, |b| b / DEFAULT_BODY);
     for (style, font) in styles.iter_mut() {
-        let Some(default) = defaults.get(style) else { continue };
+        let Some(default) = defaults.get(style) else {
+            continue;
+        };
         font.size = match style {
             TextStyle::Monospace => mono.unwrap_or(default.size * scale),
             _ => default.size * scale,
@@ -112,7 +134,9 @@ impl DesktopFont {
 
 /// The desktop's interface and monospace fonts, if it's one we know.
 fn desktop_fonts() -> (Option<DesktopFont>, Option<DesktopFont>) {
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_lowercase();
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .to_lowercase();
     let is = |name: &str| desktop.split(':').any(|d| d == name);
     if is("kde") {
         kde_fonts()
@@ -124,7 +148,9 @@ fn desktop_fonts() -> (Option<DesktopFont>, Option<DesktopFont>) {
 }
 
 fn gnome_fonts() -> (Option<DesktopFont>, Option<DesktopFont>) {
-    let scaling = gsetting("text-scaling-factor").and_then(|s| s.parse::<f32>().ok()).filter(|s| *s > 0.0);
+    let scaling = gsetting("text-scaling-factor")
+        .and_then(|s| s.parse::<f32>().ok())
+        .filter(|s| *s > 0.0);
     let font = |key| {
         let mut font = parse_pango(&gsetting(key)?)?;
         font.size *= scaling.unwrap_or(1.0);
@@ -135,7 +161,10 @@ fn gnome_fonts() -> (Option<DesktopFont>, Option<DesktopFont>) {
 
 /// Reads a key of `org.gnome.desktop.interface`, without GVariant quotes.
 fn gsetting(key: &str) -> Option<String> {
-    let output = Command::new("gsettings").args(["get", "org.gnome.desktop.interface", key]).output().ok()?;
+    let output = Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", key])
+        .output()
+        .ok()?;
     if !output.status.success() {
         return None;
     }
@@ -147,7 +176,9 @@ fn kde_fonts() -> (Option<DesktopFont>, Option<DesktopFont>) {
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| dirs::home_dir().map(|h| h.join(".config")));
-    let Some(config) = config else { return (None, None) };
+    let Some(config) = config else {
+        return (None, None);
+    };
     let read = |file: &str| std::fs::read_to_string(config.join(file)).unwrap_or_default();
 
     let globals = read("kdeglobals");
@@ -203,7 +234,11 @@ fn parse_pango(description: &str) -> Option<DesktopFont> {
         return None;
     }
     properties.reverse();
-    Some(DesktopFont { family: words.join(" "), properties, size })
+    Some(DesktopFont {
+        family: words.join(" "),
+        properties,
+        size,
+    })
 }
 
 /// `None` if `word` isn't a Pango style word; `Some(None)` for style words
@@ -222,8 +257,9 @@ fn pango_style(word: &str) -> Option<Option<&'static str>> {
         "heavy" | "black" | "ultra-heavy" | "ultra-black" => "weight=black",
         "italic" => "slant=italic",
         "oblique" => "slant=oblique",
-        "normal" | "roman" | "regular" | "small-caps" | "ultra-condensed" | "extra-condensed" | "condensed"
-        | "semi-condensed" | "semi-expanded" | "expanded" | "extra-expanded" | "ultra-expanded" => {
+        "normal" | "roman" | "regular" | "small-caps" | "ultra-condensed" | "extra-condensed"
+        | "condensed" | "semi-condensed" | "semi-expanded" | "expanded" | "extra-expanded"
+        | "ultra-expanded" => {
             return Some(None);
         }
         _ => return None,
@@ -247,7 +283,11 @@ fn parse_qt_font(value: &str, dpi: Option<f32>) -> Option<DesktopFont> {
     let mut properties = Vec::new();
     if let Some(weight) = number(4) {
         // Qt 5 weights run 0–99 (50 normal, 75 bold); Qt 6 uses 100–900.
-        let weight = if weight < 100.0 { qt5_weight(weight) } else { weight };
+        let weight = if weight < 100.0 {
+            qt5_weight(weight)
+        } else {
+            weight
+        };
         properties.extend(match weight as u32 {
             0..=149 => Some("weight=thin"),
             150..=249 => Some("weight=extralight"),
@@ -263,7 +303,11 @@ fn parse_qt_font(value: &str, dpi: Option<f32>) -> Option<DesktopFont> {
     if number(5).is_some_and(|italic| italic != 0.0) {
         properties.push("slant=italic");
     }
-    Some(DesktopFont { family, properties, size })
+    Some(DesktopFont {
+        family,
+        properties,
+        size,
+    })
 }
 
 /// Maps a Qt 5 weight (0–99) to the CSS-like 100–900 scale.
@@ -288,7 +332,10 @@ fn qt5_weight(weight: f32) -> f32 {
 /// which of the preferred fonts are installed, so it often names a missing
 /// font.
 fn fontconfig_face(pattern: &str) -> Option<FontData> {
-    let output = Command::new("fc-match").args(["-f", "%{file}\n%{index}\n", pattern]).output().ok()?;
+    let output = Command::new("fc-match")
+        .args(["-f", "%{file}\n%{index}\n", pattern])
+        .output()
+        .ok()?;
     if !output.status.success() {
         return None;
     }
@@ -302,7 +349,10 @@ fn fontconfig_face(pattern: &str) -> Option<FontData> {
 
 /// For systems without fontconfig (Windows, macOS).
 fn fontdb_face(db: &fontdb::Database, family: fontdb::Family) -> Option<FontData> {
-    let query = fontdb::Query { families: &[family], ..Default::default() };
+    let query = fontdb::Query {
+        families: &[family],
+        ..Default::default()
+    };
     let (source, index) = db.face_source(db.query(&query)?)?;
     let bytes: Blob = match source {
         fontdb::Source::Binary(bytes) => bytes,
@@ -318,17 +368,27 @@ mod tests {
     use super::*;
 
     fn font(family: &str, properties: &[&'static str], size: f32) -> DesktopFont {
-        DesktopFont { family: family.into(), properties: properties.to_vec(), size }
+        DesktopFont {
+            family: family.into(),
+            properties: properties.to_vec(),
+            size,
+        }
     }
 
     #[test]
     fn pango_descriptions() {
-        assert_eq!(parse_pango("Adwaita Sans 11"), Some(font("Adwaita Sans", &[], 11.0 * PX_PER_PT)));
+        assert_eq!(
+            parse_pango("Adwaita Sans 11"),
+            Some(font("Adwaita Sans", &[], 11.0 * PX_PER_PT))
+        );
         assert_eq!(
             parse_pango("Cantarell Bold Italic 12"),
             Some(font("Cantarell", &["weight=bold", "slant=italic"], 16.0))
         );
-        assert_eq!(parse_pango("DejaVu Sans Condensed 15px"), Some(font("DejaVu Sans", &[], 15.0)));
+        assert_eq!(
+            parse_pango("DejaVu Sans Condensed 15px"),
+            Some(font("DejaVu Sans", &[], 15.0))
+        );
         assert_eq!(parse_pango("Adwaita Sans"), None);
         assert_eq!(parse_pango("Bold 11"), None);
         assert_eq!(parse_pango(""), None);
@@ -347,8 +407,14 @@ mod tests {
             Some(font("Hack", &["weight=bold", "slant=italic"], 12.0))
         );
         // Pixel size only, and a forced DPI for point sizes.
-        assert_eq!(parse_qt_font("Inter,-1,14,5,400", None), Some(font("Inter", &[], 14.0)));
-        assert_eq!(parse_qt_font("Inter,9", Some(144.0)), Some(font("Inter", &[], 18.0)));
+        assert_eq!(
+            parse_qt_font("Inter,-1,14,5,400", None),
+            Some(font("Inter", &[], 14.0))
+        );
+        assert_eq!(
+            parse_qt_font("Inter,9", Some(144.0)),
+            Some(font("Inter", &[], 18.0))
+        );
         assert_eq!(parse_qt_font("Inter", None), None);
     }
 
@@ -362,7 +428,10 @@ mod tests {
 
     #[test]
     fn patterns_escape_special_characters() {
-        assert_eq!(font("Foo-Bar", &["weight=bold"], 1.0).pattern(), "Foo\\-Bar:weight=bold");
+        assert_eq!(
+            font("Foo-Bar", &["weight=bold"], 1.0).pattern(),
+            "Foo\\-Bar:weight=bold"
+        );
     }
 
     #[test]

@@ -61,7 +61,10 @@ mod tests {
 
     #[test]
     fn path_uses_full_file_name() {
-        assert_eq!(tag_file_path(Path::new("/a/photo.final.jpg")), Path::new("/a/.photo.final.jpg.tag"));
+        assert_eq!(
+            tag_file_path(Path::new("/a/photo.final.jpg")),
+            Path::new("/a/.photo.final.jpg.tag")
+        );
     }
 
     #[test]
@@ -70,7 +73,10 @@ mod tests {
         let img = dir.path().join("cat.png");
         assert_eq!(read(&img).unwrap(), None);
         write(&img, &["cat", "cute"]).unwrap();
-        assert_eq!(fs::read_to_string(dir.path().join(".cat.png.tag")).unwrap(), "cat\ncute\n");
+        assert_eq!(
+            fs::read_to_string(dir.path().join(".cat.png.tag")).unwrap(),
+            "cat\ncute\n"
+        );
         assert_eq!(read(&img).unwrap().unwrap(), ["cat", "cute"]);
     }
 

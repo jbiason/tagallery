@@ -61,7 +61,9 @@ pub fn show(
     let offset = ui.data(|d| d.get_temp::<f32>(offset_id)).unwrap_or(0.0);
 
     ui.spacing_mut().item_spacing = vec2(GAP, GAP);
-    let mut area = egui::ScrollArea::vertical().id_salt(&scroll_key).auto_shrink(false);
+    let mut area = egui::ScrollArea::vertical()
+        .id_salt(&scroll_key)
+        .auto_shrink(false);
     if view.keys && !ui.ctx().text_edit_focused() {
         match selection_keys(ui, highlight, columns, images.len(), offset, row_height) {
             Selection::Move(index) => {
@@ -84,7 +86,11 @@ pub fn show(
         let row_top = (index / columns) as f32 * row_height;
         area = area.vertical_scroll_offset((row_top - (viewport - cell) / 2.0).max(0.0));
     }
-    let delta = if view.keys { scroll_keys(ui, row_height, viewport) } else { 0.0 };
+    let delta = if view.keys {
+        scroll_keys(ui, row_height, viewport)
+    } else {
+        0.0
+    };
     let shown = area.show_rows(ui, cell, rows, |ui, visible| {
         if delta != 0.0 {
             ui.scroll_with_delta(vec2(0.0, delta));

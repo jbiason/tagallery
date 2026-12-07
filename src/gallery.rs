@@ -40,7 +40,10 @@ impl Gallery {
     /// Related tags whose name contains `query` (case-insensitive), names
     /// starting with it first; otherwise in [`Self::related`] order.
     pub fn related_matching(&self, query: &str) -> Vec<&TagCount> {
-        crate::tag_editor::matching(&self.related, query).into_iter().map(|i| &self.related[i]).collect()
+        crate::tag_editor::matching(&self.related, query)
+            .into_iter()
+            .map(|i| &self.related[i])
+            .collect()
     }
 
     pub fn selected_index(&self) -> Option<usize> {
@@ -61,7 +64,12 @@ impl Gallery {
             self.filter = self
                 .filter
                 .iter()
-                .filter_map(|f| current.iter().find(|t| t.tag.id == f.id).map(|t| t.tag.clone()))
+                .filter_map(|f| {
+                    current
+                        .iter()
+                        .find(|t| t.tag.id == f.id)
+                        .map(|t| t.tag.clone())
+                })
                 .collect();
         }
 
@@ -174,7 +182,11 @@ mod tests {
         assert_eq!(selected(&g).as_deref(), Some("/b.jpg"));
         g.next();
         g.next();
-        assert_eq!(selected(&g).as_deref(), Some("/d.jpg"), "skips /c.jpg, stops at end");
+        assert_eq!(
+            selected(&g).as_deref(),
+            Some("/d.jpg"),
+            "skips /c.jpg, stops at end"
+        );
         g.close();
         assert_eq!(g.selected(), None);
     }
@@ -194,9 +206,14 @@ mod tests {
         let mut db = Database::open_in_memory().unwrap();
         db.add_image(Path::new("/1"), &["sunset", "sun"]).unwrap();
         db.add_image(Path::new("/2"), &["sunset", "beach"]).unwrap();
-        db.add_image(Path::new("/3"), &["sunset", "beach", "Unsure"]).unwrap();
+        db.add_image(Path::new("/3"), &["sunset", "beach", "Unsure"])
+            .unwrap();
         let g = Gallery::new(&db).unwrap();
-        let names: Vec<_> = g.related_matching(" UN ").iter().map(|t| t.tag.name.as_str()).collect();
+        let names: Vec<_> = g
+            .related_matching(" UN ")
+            .iter()
+            .map(|t| t.tag.name.as_str())
+            .collect();
         assert_eq!(names, ["unsure", "sunset", "sun"]);
         assert_eq!(g.related_matching("").len(), 4);
     }

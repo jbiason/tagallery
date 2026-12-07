@@ -41,10 +41,17 @@ pub struct ThumbnailCache {
 impl ThumbnailCache {
     pub fn new(ctx: &egui::Context) -> Self {
         let workers = thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4));
-        let loader = Loader::new(super::repaint(ctx), "thumbnailer", workers, |(path, persist): &Job| {
-            load(path, *persist).map_err(|e| e.to_string())
-        });
-        Self { entries: HashMap::new(), frame: 0, loader }
+        let loader = Loader::new(
+            super::repaint(ctx),
+            "thumbnailer",
+            workers,
+            |(path, persist): &Job| load(path, *persist).map_err(|e| e.to_string()),
+        );
+        Self {
+            entries: HashMap::new(),
+            frame: 0,
+            loader,
+        }
     }
 
     /// Call once per frame before drawing: uploads finished thumbnails and
@@ -60,7 +67,13 @@ impl ThumbnailCache {
                 )),
                 Err(e) => Thumbnail::Failed(e),
             };
-            self.entries.insert(path, Entry { thumb, last_used: self.frame });
+            self.entries.insert(
+                path,
+                Entry {
+                    thumb,
+                    last_used: self.frame,
+                },
+            );
         }
         if self.entries.len() > MAX_TEXTURES {
             self.evict(MAX_TEXTURES * 3 / 4);
@@ -83,7 +96,10 @@ impl ThumbnailCache {
         let frame = self.frame;
         let entry = self.entries.entry(path.to_path_buf()).or_insert_with(|| {
             self.loader.request((path.to_path_buf(), persist));
-            Entry { thumb: Thumbnail::Loading, last_used: frame }
+            Entry {
+                thumb: Thumbnail::Loading,
+                last_used: frame,
+            }
         });
         entry.last_used = frame;
         &entry.thumb

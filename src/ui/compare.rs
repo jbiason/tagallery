@@ -183,7 +183,8 @@ impl CompareDialog {
 fn side_info(ui: &mut egui::Ui, side: &Side) {
     ui.label(RichText::new(side.heading).strong());
     let name = side.path.file_name().unwrap_or_default().to_string_lossy();
-    ui.add(egui::Label::new(name).truncate()).on_hover_text(side.path.display().to_string());
+    ui.add(egui::Label::new(name).truncate())
+        .on_hover_text(side.path.display().to_string());
     let mut details = Vec::new();
     if let Some(print) = side.print {
         let mut dims = format!("{} × {}", print.width, print.height);
@@ -195,11 +196,18 @@ fn side_info(ui: &mut egui::Ui, side: &Side) {
     if let Some(bytes) = side.bytes {
         details.push(human_size(bytes));
     }
-    ui.label(if details.is_empty() { "…".to_owned() } else { details.join(" · ") });
+    ui.label(if details.is_empty() {
+        "…".to_owned()
+    } else {
+        details.join(" · ")
+    });
     match side.tags {
         Ok([]) => ui.weak("No tags."),
         Ok(tags) => ui.add(egui::Label::new(RichText::new(tags.join(", ")).weak()).wrap()),
-        Err(e) => ui.colored_label(ui.visuals().error_fg_color, format!("Couldn't read the tags: {e}")),
+        Err(e) => ui.colored_label(
+            ui.visuals().error_fg_color,
+            format!("Couldn't read the tags: {e}"),
+        ),
     };
 }
 
@@ -215,7 +223,11 @@ fn human_size(bytes: u64) -> String {
         size /= 1024.0;
         unit += 1;
     }
-    if size < 10.0 { format!("{size:.1} {}", UNITS[unit]) } else { format!("{size:.0} {}", UNITS[unit]) }
+    if size < 10.0 {
+        format!("{size:.1} {}", UNITS[unit])
+    } else {
+        format!("{size:.0} {}", UNITS[unit])
+    }
 }
 
 #[cfg(test)]

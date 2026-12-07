@@ -63,7 +63,15 @@ impl Sidebar {
     pub fn take_keys(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         let ours = self.spot.is_some() || ctx.memory(|m| m.has_focus(search_id()));
         raw.events.retain(|event| {
-            let egui::Event::Key { key, pressed, modifiers, .. } = event else { return true };
+            let egui::Event::Key {
+                key,
+                pressed,
+                modifiers,
+                ..
+            } = event
+            else {
+                return true;
+            };
             let plain = modifiers.is_none() || (*key == Key::Tab && modifiers.shift_only());
             let step = match key {
                 Key::Tab if plain => {
@@ -142,13 +150,16 @@ impl Sidebar {
     /// Draws the sidebar contents; the caller applies the returned action.
     /// `shortcuts` is false while something else (e.g. a dialog) owns the
     /// keyboard.
-    pub fn show(&mut self, ui: &mut egui::Ui, gallery: &Gallery, shortcuts: bool) -> Option<Action> {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        gallery: &Gallery,
+        shortcuts: bool,
+    ) -> Option<Action> {
         let mut action = None;
         let matches = gallery.related_matching(&self.query);
         let moved = shortcuts && self.navigate(ui, gallery.filter().len(), matches.len());
-        if shortcuts
-            && let Some(spot) = self.spot
-        {
+        if shortcuts && let Some(spot) = self.spot {
             if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                 self.spot = None;
             } else if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
@@ -163,7 +174,10 @@ impl Sidebar {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let button = ui.small_button("+ Add vault…");
-                if button.on_hover_text("Register another library folder and open it").clicked() {
+                if button
+                    .on_hover_text("Register another library folder and open it")
+                    .clicked()
+                {
                     action = Some(Action::AddVault);
                 }
             });
@@ -241,7 +255,11 @@ impl Sidebar {
             ui.add_space(2.0);
         });
 
-        let heading = if gallery.filter().is_empty() { "All tags" } else { "Related tags" };
+        let heading = if gallery.filter().is_empty() {
+            "All tags"
+        } else {
+            "Related tags"
+        };
         ui.label(RichText::new(heading).strong());
         // A solid scroll bar takes its own space instead of floating over the
         // counts at the end of each row, a couple of pixels away from them.
@@ -249,31 +267,46 @@ impl Sidebar {
             bar_inner_margin: 2.0,
             ..egui::style::ScrollStyle::solid()
         };
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            if matches.is_empty() {
-                ui.weak(if self.query.trim().is_empty() { "No more tags." } else { "No matching tags." });
-            }
-            for (index, tc) in matches.iter().enumerate() {
-                let highlighted = self.spot == Some(Spot::Tag(index));
-                let row = ui.horizontal(|ui| {
-                    if ui.small_button("✏").on_hover_text("Change this tag").clicked() {
-                        action = Some(Action::Rename(Some(tc.tag.id)));
-                    }
-                    let label = ui.add(egui::Button::selectable(highlighted, &tc.tag.name).truncate());
-                    if highlighted && moved {
-                        label.scroll_to_me(None);
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.weak(tc.count.to_string());
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                if matches.is_empty() {
+                    ui.weak(if self.query.trim().is_empty() {
+                        "No more tags."
+                    } else {
+                        "No matching tags."
                     });
-                    label
-                });
-                let hover = format!("Add to filter ({} image{})", tc.count, if tc.count == 1 { "" } else { "s" });
-                if row.inner.on_hover_text(hover).clicked() {
-                    action = Some(Action::Add(tc.tag.clone()));
                 }
-            }
-        });
+                for (index, tc) in matches.iter().enumerate() {
+                    let highlighted = self.spot == Some(Spot::Tag(index));
+                    let row = ui.horizontal(|ui| {
+                        if ui
+                            .small_button("✏")
+                            .on_hover_text("Change this tag")
+                            .clicked()
+                        {
+                            action = Some(Action::Rename(Some(tc.tag.id)));
+                        }
+                        let label =
+                            ui.add(egui::Button::selectable(highlighted, &tc.tag.name).truncate());
+                        if highlighted && moved {
+                            label.scroll_to_me(None);
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.weak(tc.count.to_string());
+                        });
+                        label
+                    });
+                    let hover = format!(
+                        "Add to filter ({} image{})",
+                        tc.count,
+                        if tc.count == 1 { "" } else { "s" }
+                    );
+                    if row.inner.on_hover_text(hover).clicked() {
+                        action = Some(Action::Add(tc.tag.clone()));
+                    }
+                }
+            });
 
         // Adding a tag usually means the search is done.
         if matches!(action, Some(Action::Add(_))) {

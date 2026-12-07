@@ -47,7 +47,11 @@ impl Fingerprinter {
             };
             result.map_err(|e| e.to_string())
         });
-        Self { loader, known: HashMap::new(), thumbnails: HashMap::new() }
+        Self {
+            loader,
+            known: HashMap::new(),
+            thumbnails: HashMap::new(),
+        }
     }
 
     /// Picks up finished fingerprints. Call regularly (e.g. every frame).
@@ -80,7 +84,8 @@ impl Fingerprinter {
     /// are added (see [`Fingerprinter::take_prepared`]). Thumbnails kept
     /// for any other image are dropped.
     pub fn prepare(&mut self, paths: &[&Path]) {
-        self.thumbnails.retain(|path, _| paths.contains(&path.as_path()));
+        self.thumbnails
+            .retain(|path, _| paths.contains(&path.as_path()));
         // The loader serves the newest request first.
         for path in paths.iter().rev() {
             if !self.known.contains_key(*path) {
@@ -97,7 +102,10 @@ impl Fingerprinter {
             Some(Some(Ok(print))) => Some(print.clone()),
             _ => None,
         };
-        Prepared { fingerprint, thumbnail: self.thumbnails.remove(path) }
+        Prepared {
+            fingerprint,
+            thumbnail: self.thumbnails.remove(path),
+        }
     }
 
     /// Drops what is known about `path` (e.g. it was deleted).
@@ -148,7 +156,14 @@ impl SimilarSearch {
     /// `exclude`: the image's id if it's in the library. `with_tags`: also
     /// read the tags of the matches.
     pub fn new(path: PathBuf, exclude: Option<ImageId>, with_tags: bool) -> Self {
-        Self { path, exclude, with_tags, state: State::Waiting, searched_at: 0.0, while_indexing: false }
+        Self {
+            path,
+            exclude,
+            with_tags,
+            state: State::Waiting,
+            searched_at: 0.0,
+            while_indexing: false,
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -163,7 +178,13 @@ impl SimilarSearch {
     /// library is being indexed and once it's done. Call regularly (e.g.
     /// every frame); `now` is a clock in seconds. Returns in how many
     /// seconds it wants to be called again even if nothing else happens.
-    pub fn update(&mut self, db: &Database, fingerprints: &mut Fingerprinter, indexing: bool, now: f64) -> Option<f64> {
+    pub fn update(
+        &mut self,
+        db: &Database,
+        fingerprints: &mut Fingerprinter,
+        indexing: bool,
+        now: f64,
+    ) -> Option<f64> {
         if let State::Ready(found) = &self.state {
             if !self.while_indexing {
                 return None;
@@ -211,7 +232,10 @@ impl SimilarSearch {
             .into_iter()
             .map(|similar| {
                 let tags = if self.with_tags {
-                    db.tags_of(similar.image.id)?.into_iter().map(|t| t.name).collect()
+                    db.tags_of(similar.image.id)?
+                        .into_iter()
+                        .map(|t| t.name)
+                        .collect()
                 } else {
                     Vec::new()
                 };
@@ -242,7 +266,15 @@ mod tests {
     fn db_with_print(hash: u64) -> (Database, ImageId) {
         let mut db = Database::open_in_memory().unwrap();
         let id = db.add_image(Path::new("/a.png"), &["x"]).unwrap();
-        db.set_fingerprint(id, &Fingerprint { hashes: vec![hash], width: 4, height: 3 }).unwrap();
+        db.set_fingerprint(
+            id,
+            &Fingerprint {
+                hashes: vec![hash],
+                width: 4,
+                height: 3,
+            },
+        )
+        .unwrap();
         (db, id)
     }
 
@@ -250,19 +282,35 @@ mod tests {
     fn searches_with_a_stored_fingerprint_and_repeats_while_indexing() {
         let (mut db, _) = db_with_print(0);
         let other = db.add_image(Path::new("/b.png"), &["y"]).unwrap();
-        db.set_fingerprint(other, &Fingerprint { hashes: vec![0b1], width: 8, height: 6 }).unwrap();
+        db.set_fingerprint(
+            other,
+            &Fingerprint {
+                hashes: vec![0b1],
+                width: 8,
+                height: 6,
+            },
+        )
+        .unwrap();
         let mut prints = Fingerprinter::new(no_notify());
         let mut search = SimilarSearch::new(PathBuf::from("/b.png"), Some(other), true);
 
-        assert_eq!(search.update(&db, &mut prints, true, 10.0), Some(RESEARCH_SECONDS));
-        let State::Ready(found) = search.state() else { panic!("not searched") };
+        assert_eq!(
+            search.update(&db, &mut prints, true, 10.0),
+            Some(RESEARCH_SECONDS)
+        );
+        let State::Ready(found) = search.state() else {
+            panic!("not searched")
+        };
         assert_eq!(found.rows.len(), 1);
         assert_eq!(found.rows[0].tags, ["x"]);
         assert_eq!(search.dimensions(), Some((8, 6)));
 
         // Not yet time to search again; then it is; then indexing is over.
         assert_eq!(search.update(&db, &mut prints, true, 10.5), Some(0.5));
-        assert_eq!(search.update(&db, &mut prints, true, 11.0), Some(RESEARCH_SECONDS));
+        assert_eq!(
+            search.update(&db, &mut prints, true, 11.0),
+            Some(RESEARCH_SECONDS)
+        );
         assert_eq!(search.update(&db, &mut prints, false, 11.2), None);
         assert_eq!(search.update(&db, &mut prints, false, 20.0), None);
     }
