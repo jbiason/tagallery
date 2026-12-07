@@ -39,6 +39,25 @@ impl Picture {
     }
 }
 
+/// For an animation playing in a loop, with frames shown for `delays`: the
+/// frame to show `elapsed` seconds after it started, and how long until the
+/// next one. `(0, None)` for still images (one frame, or no delays).
+pub fn frame_at(delays: &[Duration], elapsed: f64) -> (usize, Option<Duration>) {
+    let total: Duration = delays.iter().sum();
+    if delays.len() <= 1 || total.is_zero() {
+        return (0, None);
+    }
+    let mut t = Duration::from_secs_f64(elapsed.max(0.0) % total.as_secs_f64());
+    for (n, delay) in delays.iter().enumerate() {
+        if t < *delay {
+            return (n, Some(*delay - t));
+        }
+        t -= *delay;
+    }
+    // Only reached through rounding at the very end of the loop.
+    (delays.len() - 1, Some(delays[delays.len() - 1]))
+}
+
 pub fn load(path: &Path, max_side: u32) -> Result<Picture> {
     let reader = image::ImageReader::open(path)?.with_guessed_format()?;
     let frames = match reader.format() {
@@ -110,6 +129,19 @@ mod tests {
     use image::{Delay, Rgba};
 
     use super::*;
+
+    #[test]
+    fn plays_frames_in_a_loop() {
+        let ms = Duration::from_millis;
+        let delays = [ms(100), ms(50), ms(200)];
+        assert_eq!(frame_at(&delays, 0.0), (0, Some(ms(100))));
+        assert_eq!(frame_at(&delays, 0.12), (1, Some(ms(30))));
+        assert_eq!(frame_at(&delays, 0.2), (2, Some(ms(150))));
+        // 350 ms per loop: 0.4 s is 50 ms into the second one.
+        assert_eq!(frame_at(&delays, 0.4), (0, Some(ms(50))));
+        assert_eq!(frame_at(&[ms(100)], 5.0), (0, None));
+        assert_eq!(frame_at(&[], 5.0), (0, None));
+    }
 
     #[test]
     fn still_image_is_one_frame_and_fits() {

@@ -12,7 +12,7 @@ use std::thread;
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
 use tagallery::thumbs;
 
-use super::loader::Loader;
+use tagallery::workers::Loader;
 
 /// Textures kept on the GPU before least-recently-shown ones are dropped
 /// (~256 KiB each at 256×256 RGBA).
@@ -41,7 +41,7 @@ pub struct ThumbnailCache {
 impl ThumbnailCache {
     pub fn new(ctx: &egui::Context) -> Self {
         let workers = thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4));
-        let loader = Loader::new(ctx, "thumbnailer", workers, |(path, persist): &Job| {
+        let loader = Loader::new(super::repaint(ctx), "thumbnailer", workers, |(path, persist): &Job| {
             load(path, *persist).map_err(|e| e.to_string())
         });
         Self { entries: HashMap::new(), frame: 0, loader }

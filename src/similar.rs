@@ -85,6 +85,26 @@ fn build(path: &Path, still: impl FnOnce() -> Result<u64>) -> Result<Fingerprint
     Ok(Fingerprint { hashes, width, height })
 }
 
+/// Plain-words closeness for a [`Fingerprint::distance`].
+pub fn closeness(distance: u32) -> &'static str {
+    match distance {
+        0 => "identical",
+        1..=4 => "nearly identical",
+        _ => "similar",
+    }
+}
+
+/// How `other` compares in size (pixels) to `this`: "larger", "smaller" or
+/// "same size".
+pub fn size_comparison(this: &Fingerprint, other: &Fingerprint) -> &'static str {
+    let pixels = |p: &Fingerprint| u64::from(p.width) * u64::from(p.height);
+    match pixels(other).cmp(&pixels(this)) {
+        std::cmp::Ordering::Greater => "larger",
+        std::cmp::Ordering::Less => "smaller",
+        std::cmp::Ordering::Equal => "same size",
+    }
+}
+
 /// One hash per frame for up to [`MAX_HASHES`] frames, evenly spread (empty
 /// for still images).
 fn animation_hashes(path: &Path) -> Result<Vec<u64>> {

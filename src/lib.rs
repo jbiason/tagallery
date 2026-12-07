@@ -2,18 +2,26 @@
 // Copyright (C) 2026 Julio Biason
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Tagallery core: storage, tagging, filtering and navigation state.
-//! Deliberately free of any GUI toolkit so front ends can be swapped.
+//! Tagallery core: storage, tagging, filtering and navigation state, the
+//! similarity search, and the background work an interface needs.
+//! Deliberately free of any GUI toolkit so front ends can be swapped: they
+//! draw, handle input, and call in here. Background work wakes them through
+//! a [`workers::Notify`] callback.
 
+pub mod add_queue;
+pub mod background;
 pub mod db;
 pub mod gallery;
 pub mod library;
 pub mod picture;
 pub mod similar;
+pub mod similar_search;
+pub mod tag_change;
 pub mod tag_editor;
 pub mod tagfile;
 pub mod thumbs;
 pub mod vaults;
+pub mod workers;
 
 use std::path::PathBuf;
 

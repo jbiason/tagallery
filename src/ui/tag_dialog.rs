@@ -220,7 +220,7 @@ impl TagDialog {
         }
         ui.add_space(8.0);
         if let Some(search) = &mut self.similar {
-            search.update(ui.ctx(), db, fingerprints, indexing);
+            super::similar::update(search, ui.ctx(), db, fingerprints, indexing);
         }
 
         self.chips(ui);
@@ -263,11 +263,11 @@ impl TagDialog {
             // layout the space has to be claimed before drawing, so it's
             // sized by last frame's height.
             if let Some(search) = &self.similar
-                && search.has_compact_ui(indexing)
+                && super::similar::has_compact_ui(search, indexing)
             {
                 let size = egui::vec2(ui.available_width(), self.similar_height);
                 let section = ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                    search.compact_ui(ui, thumbs, indexing)
+                    super::similar::compact_ui(search, ui, thumbs, indexing)
                 });
                 let height = section.response.rect.height();
                 if (height - self.similar_height).abs() > 0.5 {

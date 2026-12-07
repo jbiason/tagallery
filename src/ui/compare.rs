@@ -11,9 +11,8 @@ use std::path::Path;
 
 use eframe::egui::{self, Id, Key, Modifiers, RichText};
 use tagallery::db::{Database, ImageId, SimilarImage};
-use tagallery::similar::Fingerprint;
+use tagallery::similar::{self, Fingerprint};
 
-use super::similar::{closeness, size_note};
 use super::thumbnails::ThumbnailCache;
 use super::viewer::Viewer;
 
@@ -102,7 +101,7 @@ impl CompareDialog {
             heading: "In the library",
             path: &self.existing.image.path,
             print: Some(existing_print),
-            note: incoming_print.map(|p| size_note(p, existing_print)),
+            note: incoming_print.map(|p| similar::size_comparison(p, existing_print)),
             bytes: self.existing_bytes,
             tags: self.tags.as_deref().map_err(String::as_str),
         };
@@ -110,7 +109,7 @@ impl CompareDialog {
             heading: "Being added",
             path: incoming,
             print: incoming_print,
-            note: incoming_print.map(|p| size_note(existing_print, p)),
+            note: incoming_print.map(|p| similar::size_comparison(existing_print, p)),
             bytes: self.incoming_bytes,
             tags: Ok(incoming_tags),
         };
@@ -120,7 +119,7 @@ impl CompareDialog {
             ui.set_height(window.y);
             ui.horizontal(|ui| {
                 ui.heading("Compare");
-                ui.weak(format!("({})", closeness(self.existing.distance)));
+                ui.weak(format!("({})", similar::closeness(self.existing.distance)));
             });
             ui.columns(2, |columns| {
                 side_info(&mut columns[0], &left);

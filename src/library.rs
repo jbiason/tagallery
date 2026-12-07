@@ -18,6 +18,7 @@ use image::DynamicImage;
 
 use crate::db::{Database, Image, ImageId, Tag, TagId};
 use crate::similar::Fingerprint;
+use crate::tag_change::TagChange;
 use crate::{Error, Result, similar, tagfile, thumbs};
 
 /// File extensions recognised as images (lowercase).
@@ -52,6 +53,35 @@ pub enum Removal {
     Permanent,
 }
 
+impl Removal {
+    /// For the user, after [`Library::delete`] removed `path`.
+    pub fn deleted_message(self, path: &Path) -> String {
+        let name = file_name(path);
+        match self {
+            Removal::Trash => format!("Moved {name} to the trash."),
+            Removal::Permanent => format!("Deleted {name}."),
+        }
+    }
+
+    /// For the user, after [`Library::replace`] put `incoming` in place of
+    /// `existing` (`None` if its path wasn't known).
+    pub fn replaced_message(self, existing: Option<&Path>, incoming: &Path) -> String {
+        let new_name = file_name(incoming);
+        let Some(existing) = existing else {
+            return format!("Added {new_name} in place of the library's similar image.");
+        };
+        let old_name = file_name(existing);
+        match self {
+            Removal::Trash => format!("Replaced {old_name} (now in the trash) with {new_name}."),
+            Removal::Permanent => format!("Replaced {old_name} (deleted) with {new_name}."),
+        }
+    }
+}
+
+fn file_name(path: &Path) -> std::borrow::Cow<'_, str> {
+    path.file_name().unwrap_or_default().to_string_lossy()
+}
+
 /// Result of [`Library::candidates`].
 #[derive(Debug, Default)]
 pub struct Candidates {
@@ -63,6 +93,34 @@ pub struct Candidates {
     pub unsupported: Vec<PathBuf>,
     /// Images outside the library root (see [`Library::root`]).
     pub outside: Vec<PathBuf>,
+}
+
+impl Candidates {
+    /// What was left out and why, for the user (`root`: the library
+    /// folder); `None` if nothing was. Images outside the library folder
+    /// are reported as an error, the rest as skipped.
+    pub fn report(&self, root: &Path) -> Option<String> {
+        let mut skipped = Vec::new();
+        if !self.known.is_empty() {
+            skipped.push(format!("{} already in the library", self.known.len()));
+        }
+        if !self.unsupported.is_empty() {
+            skipped.push(format!("{} not a supported image", self.unsupported.len()));
+        }
+        let mut parts = Vec::new();
+        if !self.outside.is_empty() {
+            let count = self.outside.len();
+            parts.push(format!(
+                "Error: {count} image{} outside the library folder {} not added (images must be in that folder or below it).",
+                if count == 1 { "" } else { "s" },
+                root.display()
+            ));
+        }
+        if !skipped.is_empty() {
+            parts.push(format!("Skipped: {}.", skipped.join(", ")));
+        }
+        (!parts.is_empty()).then(|| parts.join(" "))
+    }
 }
 
 pub struct Library {
@@ -224,6 +282,15 @@ impl Library {
         let tag = self.db.move_tag(from, to)?;
         affected.iter().for_each(|i| self.sync_tag_file(i));
         Ok(tag)
+    }
+
+    /// Renames or merges a tag (see [`crate::tag_change::plan`]), updating
+    /// the `.tag` files of the images involved.
+    pub fn change_tag(&mut self, change: &TagChange) -> Result<()> {
+        match change {
+            TagChange::Rename { tag, new_name } => self.rename_tag(*tag, new_name),
+            TagChange::Merge { from, into } => self.move_tag(*from, into).map(|_| ()),
+        }
     }
 
     /// Removes an image from the library. Files on disk are left untouched.
@@ -459,6 +526,32 @@ mod tests {
         let thumb = image::open(thumbs::thumbnail_path(&img)).unwrap();
         assert_eq!((thumb.width(), thumb.height()), (3, 2));
         assert_eq!(tag_file(&img), "x\n");
+    }
+
+    #[test]
+    fn removal_messages_name_the_files() {
+        let (a, b) = (Path::new("/lib/a.png"), Path::new("/lib/b.png"));
+        assert_eq!(Removal::Trash.deleted_message(a), "Moved a.png to the trash.");
+        assert_eq!(Removal::Permanent.deleted_message(a), "Deleted a.png.");
+        assert_eq!(Removal::Trash.replaced_message(Some(a), b), "Replaced a.png (now in the trash) with b.png.");
+        assert_eq!(Removal::Permanent.replaced_message(None, b), "Added b.png in place of the library's similar image.");
+    }
+
+    #[test]
+    fn candidates_report_what_was_left_out() {
+        let root = Path::new("/lib");
+        assert_eq!(Candidates::default().report(root), None);
+        let sorted = Candidates {
+            known: vec![PathBuf::from("/lib/a.png")],
+            unsupported: vec![PathBuf::from("/lib/b.txt"), PathBuf::from("/lib/c.doc")],
+            outside: vec![PathBuf::from("/elsewhere/d.png")],
+            ..Default::default()
+        };
+        assert_eq!(
+            sorted.report(root).unwrap(),
+            "Error: 1 image outside the library folder /lib not added (images must be in that folder or below it). \
+             Skipped: 1 already in the library, 2 not a supported image."
+        );
     }
 
     #[test]

@@ -18,7 +18,7 @@ use std::time::Duration;
 use eframe::egui::{self, Align2, Color32, ColorImage, Rect, TextureHandle, TextureOptions, Vec2};
 use tagallery::picture;
 
-use super::loader::Loader;
+use tagallery::workers::Loader;
 use super::thumbnails::{Thumbnail, ThumbnailCache};
 
 /// Upper bound for the decoded size, even if the GPU allows more.
@@ -39,8 +39,9 @@ enum Copying {
 }
 
 struct Loaded {
-    frames: Vec<(TextureHandle, Duration)>,
-    total: Duration,
+    frames: Vec<TextureHandle>,
+    /// How long each frame is shown (see [`picture::frame_at`]).
+    delays: Vec<Duration>,
 }
 
 enum Slot {
@@ -61,8 +62,8 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn new(ctx: &egui::Context) -> Self {
-        let loader = Loader::new(ctx, "viewer", 2, |(path, max_side): &Job| decode(path, *max_side));
-        let copier = Loader::new(ctx, "clipboard", 1, |path: &PathBuf| decode_still(path));
+        let loader = Loader::new(super::repaint(ctx), "viewer", 2, |(path, max_side): &Job| decode(path, *max_side));
+        let copier = Loader::new(super::repaint(ctx), "clipboard", 1, |path: &PathBuf| decode_still(path));
         Self { slots: HashMap::new(), loader, current: None, started: 0.0, copier, copying: None }
     }
 
@@ -130,17 +131,17 @@ impl Viewer {
             // Ignore results for images no longer wanted.
             let Some(slot @ Slot::Loading) = self.slots.get_mut(&path) else { continue };
             *slot = match result {
-                Ok(frames) => {
-                    let total = frames.iter().map(|(_, d)| *d).sum();
-                    let frames = frames
+                Ok(decoded) => {
+                    let delays = decoded.iter().map(|(_, delay)| *delay).collect();
+                    let frames = decoded
                         .into_iter()
                         .enumerate()
-                        .map(|(i, (img, delay))| {
+                        .map(|(i, (img, _))| {
                             let name = format!("full:{}#{i}", path.display());
-                            (ctx.load_texture(name, img, TextureOptions::LINEAR), delay)
+                            ctx.load_texture(name, img, TextureOptions::LINEAR)
                         })
                         .collect();
-                    Slot::Ready(Loaded { frames, total })
+                    Slot::Ready(Loaded { frames, delays })
                 }
                 Err(e) => Slot::Failed(e),
             };
@@ -234,18 +235,8 @@ impl Viewer {
 /// The frame to show after `elapsed` seconds, and how long until the next
 /// one (`None` for still images).
 fn current_frame(loaded: &Loaded, elapsed: f64) -> (&TextureHandle, Option<Duration>) {
-    if loaded.frames.len() == 1 || loaded.total.is_zero() {
-        return (&loaded.frames[0].0, None);
-    }
-    let mut t = Duration::from_secs_f64(elapsed.max(0.0) % loaded.total.as_secs_f64());
-    for (texture, delay) in &loaded.frames {
-        if t < *delay {
-            return (texture, Some(*delay - t));
-        }
-        t -= *delay;
-    }
-    let (texture, delay) = loaded.frames.last().expect("non-empty");
-    (texture, Some(*delay))
+    let (n, wait) = picture::frame_at(&loaded.delays, elapsed);
+    (&loaded.frames[n], wait)
 }
 
 fn paint_fitted(painter: &egui::Painter, area: Rect, texture: &TextureHandle) -> Rect {

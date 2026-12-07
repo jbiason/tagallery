@@ -352,9 +352,10 @@ desktop entry.
 ## How it's put together
 
 The core (`src/lib.rs` and its modules: database, library, gallery state,
-tag files, thumbnails, similarity) knows nothing about any GUI toolkit. The
-egui front end lives in `src/ui/`. The idea is that a different interface
-could be put on top one day.
+tag files, thumbnails, similarity search, the add queue, tag changes and
+the background work) knows nothing about any GUI toolkit. The egui front
+end lives in `src/ui/` and only draws, handles input and calls the core.
+The idea is that a different interface could be put on top one day.
 
 The idea is mine, anyway. I'm told the code agrees.
 

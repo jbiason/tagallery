@@ -8,7 +8,6 @@
 mod compare;
 mod fonts;
 mod grid;
-mod loader;
 mod sidebar;
 mod similar;
 mod tag_dialog;
@@ -17,16 +16,19 @@ mod thumbnails;
 mod vaults;
 mod viewer;
 
-use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Key, Modifiers};
+use tagallery::add_queue::{AddQueue, Handled};
+use tagallery::background::{FolderScan, IndexProgress, Indexer, ScanOutcome};
 use tagallery::db::ImageId;
 use tagallery::gallery::Gallery;
 use tagallery::library::{IMAGE_EXTENSIONS, Library, Removal, ScanCandidate};
 use tagallery::tag_editor::TagEditor;
+use tagallery::workers::Notify;
 
 use sidebar::Sidebar;
 use similar::{Fingerprinter, SimilarDialog, SimilarSearch};
@@ -37,53 +39,40 @@ use viewer::Viewer;
 
 pub use vaults::Root;
 
-/// Images waiting to be added, each asked for tags in turn.
-struct AddQueue {
-    current: ScanCandidate,
+/// The images waiting to be added, and the tag dialog for the current one.
+struct Adding {
+    queue: AddQueue,
     dialog: TagDialog,
-    rest: VecDeque<ScanCandidate>,
-    total: usize,
-    added: usize,
-    replaced: usize,
-    deleted: usize,
 }
 
-impl AddQueue {
-    fn new(mut candidates: VecDeque<ScanCandidate>) -> Option<Self> {
-        let total = candidates.len();
-        let first = candidates.pop_front()?;
-        Some(Self::with(first, candidates, total, (0, 0, 0)))
+impl Adding {
+    fn new(candidates: Vec<ScanCandidate>) -> Option<Self> {
+        let queue = AddQueue::new(candidates)?;
+        let dialog = Self::dialog_for(&queue);
+        Some(Self { queue, dialog })
     }
 
-    /// `counts`: images added, replaced and deleted so far.
-    fn with(current: ScanCandidate, rest: VecDeque<ScanCandidate>, total: usize, counts: (usize, usize, usize)) -> Self {
-        let (added, replaced, deleted) = counts;
-        let position = total - rest.len();
-        let title = format!("Add image ({position} of {total})");
+    fn dialog_for(queue: &AddQueue) -> TagDialog {
+        let current = queue.current();
+        let (position, total) = queue.position();
         let editor = TagEditor::new(current.tags.clone().unwrap_or_default());
-        let mut dialog = TagDialog::new(title, editor, true);
+        let mut dialog = TagDialog::new(format!("Add image ({position} of {total})"), editor, true);
         dialog.deletable = true;
         dialog.similar = Some(SimilarSearch::new(current.path.clone(), None, false));
-        Self { dialog, current, rest, total, added, replaced, deleted }
+        dialog
     }
 
-    /// Moves to the next image, or `None` when done.
-    fn advance(mut self) -> Option<Self> {
-        let next = self.rest.pop_front()?;
-        let counts = (self.added, self.replaced, self.deleted);
-        Some(Self::with(next, self.rest, self.total, counts))
+    /// Moves on to the next image; `false` when there's none left.
+    fn advance(&mut self, handled: Handled) -> bool {
+        let more = self.queue.advance(handled);
+        if more {
+            self.dialog = Self::dialog_for(&self.queue);
+        }
+        more
     }
 
-    /// "Added 3 images, replaced 1, deleted 1" for the status bar.
-    fn summary(&self) -> String {
-        let mut text = format!("Added {} image(s)", self.added);
-        if self.replaced > 0 {
-            text.push_str(&format!(", replaced {}", self.replaced));
-        }
-        if self.deleted > 0 {
-            text.push_str(&format!(", deleted {}", self.deleted));
-        }
-        text
+    fn current(&self) -> &Path {
+        &self.queue.current().path
     }
 }
 
@@ -104,59 +93,11 @@ struct PendingDelete {
     from: DeleteFrom,
 }
 
-/// Background computation of the fingerprints missing from the library
-/// (images added by older versions).
-struct Indexer {
-    /// (done, total, failed) every so often; disconnects when finished.
-    progress: Receiver<(usize, usize, usize)>,
-    last: (usize, usize, usize),
-}
-
-impl Indexer {
-    /// How many images are indexed between progress reports.
-    const REPORT_EVERY: usize = 20;
-
-    fn start(ctx: &egui::Context, db_path: &Path) -> Self {
-        let (tx, progress) = mpsc::channel();
-        let db_path = db_path.to_path_buf();
-        let ctx = ctx.clone();
-        let _ = thread::Builder::new().name("indexer".into()).spawn(move || {
-            let Ok(mut library) = Library::open(&db_path) else { return };
-            let Ok(todo) = library.db().images_without_fingerprint() else { return };
-            let total = todo.len();
-            let mut failed = 0;
-            for (n, image) in todo.iter().enumerate() {
-                if library.index(image).is_err() {
-                    failed += 1;
-                }
-                let done = n + 1;
-                if (done % Self::REPORT_EVERY == 0 || done == total) && tx.send((done, total, failed)).is_err() {
-                    return; // the library was closed
-                }
-                if done % Self::REPORT_EVERY == 0 {
-                    ctx.request_repaint();
-                }
-            }
-            ctx.request_repaint();
-        });
-        Self { progress, last: (0, 0, 0) }
-    }
-}
-
 /// What the native file dialog returned (`None`: cancelled).
 enum Picked {
     Files(Option<Vec<PathBuf>>),
     Folder(Option<PathBuf>),
 }
-
-/// A folder scan running on its own thread.
-struct Scan {
-    folder: PathBuf,
-    result: Receiver<ScanResult>,
-}
-
-/// New images found (or the error, as text), plus warnings.
-type ScanResult = (Result<Vec<ScanCandidate>, String>, Vec<String>);
 
 /// Editing the tags of the image opened in full view.
 struct EditTags {
@@ -174,6 +115,12 @@ const OVERLAY_SECONDS: f32 = 2.0;
 /// (see [`overlay_bar_height`]).
 const OVERLAY_BAR_HEIGHT: f32 = 32.0;
 
+/// Wakes the interface from a background thread (see [`Notify`]).
+fn repaint(ctx: &egui::Context) -> Notify {
+    let ctx = ctx.clone();
+    Arc::new(move || ctx.request_repaint())
+}
+
 /// The info bar's height, grown with the text size.
 fn overlay_bar_height(ui: &egui::Ui) -> f32 {
     fonts::scaled(ui, OVERLAY_BAR_HEIGHT).size.max(OVERLAY_BAR_HEIGHT)
@@ -187,7 +134,7 @@ pub struct App {
     thumbs: ThumbnailCache,
     viewer: Viewer,
     sidebar: Sidebar,
-    adding: Option<AddQueue>,
+    adding: Option<Adding>,
     editing: Option<EditTags>,
     tool: Option<ToolDialog>,
     /// Pending native file dialog (runs on its own thread).
@@ -195,7 +142,7 @@ pub struct App {
     /// Folder picked with "Add folder…", waiting for the user to choose
     /// whether subfolders are included.
     folder: Option<PathBuf>,
-    scan: Option<Scan>,
+    scan: Option<FolderScan>,
     /// Directory the file dialog starts in (last one used).
     last_dir: Option<PathBuf>,
     /// Tag names of the image open in full view (cached per image).
@@ -240,9 +187,9 @@ impl App {
             status: None,
             title: APP_TITLE.to_owned(),
             add_vault: false,
-            fingerprints: Fingerprinter::new(ctx),
+            fingerprints: Fingerprinter::new(repaint(ctx)),
             similar: None,
-            indexer: Some(Indexer::start(ctx, &db_path)),
+            indexer: Some(Indexer::start(&db_path, repaint(ctx))),
             confirm_delete: None,
             db_path,
         })
@@ -260,14 +207,7 @@ impl App {
     /// Picks up the indexer's progress; reports when it's done.
     fn poll_indexer(&mut self) {
         let Some(indexer) = &mut self.indexer else { return };
-        loop {
-            match indexer.progress.try_recv() {
-                Ok(progress) => indexer.last = progress,
-                Err(TryRecvError::Empty) => return,
-                Err(TryRecvError::Disconnected) => break,
-            }
-        }
-        let (done, total, failed) = indexer.last;
+        let Some(IndexProgress { done, total, failed }) = indexer.poll() else { return };
         self.indexer = None;
         if total > 0 && self.status.is_none() {
             let mut status = format!("Indexed {} image(s) for similarity search.", done - failed);
@@ -388,29 +328,10 @@ impl App {
 
         let result = self.library.candidates(&paths);
         let Some(sorted) = self.report(result) else { return };
-        let mut notes = Vec::new();
-        if !sorted.known.is_empty() {
-            notes.push(format!("{} already in the library", sorted.known.len()));
+        if let Some(report) = sorted.report(self.library.root()) {
+            self.status = Some(report);
         }
-        if !sorted.unsupported.is_empty() {
-            notes.push(format!("{} not a supported image", sorted.unsupported.len()));
-        }
-        if !notes.is_empty() {
-            self.status = Some(format!("Skipped: {}.", notes.join(", ")));
-        }
-        if !sorted.outside.is_empty() {
-            let count = sorted.outside.len();
-            let error = format!(
-                "Error: {count} image{} outside the library folder {} not added (images must be in that folder or below it).",
-                if count == 1 { "" } else { "s" },
-                self.library.root().display()
-            );
-            self.status = Some(match self.status.take() {
-                Some(skipped) => format!("{error} {skipped}"),
-                None => error,
-            });
-        }
-        self.adding = AddQueue::new(sorted.candidates.into());
+        self.adding = Adding::new(sorted.candidates);
     }
 
     /// Asks whether a picked folder's subfolders are included, then scans it.
@@ -458,24 +379,8 @@ impl App {
     /// Scans on a separate thread, with its own database connection, so a
     /// big folder doesn't freeze the window.
     fn start_scan(&mut self, folder: PathBuf, recursive: bool) {
-        let (tx, rx) = mpsc::channel();
-        let db_path = self.db_path.clone();
-        let dir = folder.clone();
-        let ctx = self.ctx.clone();
-        thread::spawn(move || {
-            let result = Library::open(&db_path).map(|mut library| {
-                let found = library.scan(&dir, recursive);
-                (found, library.take_warnings())
-            });
-            let sent = match result {
-                Ok((found, warnings)) => (found.map_err(|e| e.to_string()), warnings),
-                Err(e) => (Err(e.to_string()), Vec::new()),
-            };
-            let _ = tx.send(sent);
-            ctx.request_repaint();
-        });
         self.status = Some(format!("Scanning {}…", folder.display()));
-        self.scan = Some(Scan { folder, result: rx });
+        self.scan = Some(FolderScan::start(&self.db_path, folder, recursive, repaint(&self.ctx)));
     }
 
     /// Picks up a finished scan, waiting while another dialog is open so the
@@ -485,12 +390,8 @@ impl App {
         if self.dialog_open() {
             return;
         }
-        let (found, warnings) = match scan.result.try_recv() {
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => (Err("the scan stopped unexpectedly".into()), Vec::new()),
-            Ok(result) => result,
-        };
-        let folder = self.scan.take().expect("scan present").folder;
+        let Some(ScanOutcome { found, warnings }) = scan.poll() else { return };
+        let folder = self.scan.take().expect("scan present").folder().to_path_buf();
         let mut status = match &found {
             Err(e) => format!("Error: {e}"),
             Ok(found) if found.is_empty() => format!("No new images in {}.", folder.display()),
@@ -504,7 +405,7 @@ impl App {
         }
         self.status = (!status.is_empty()).then_some(status);
         if let Ok(found) = found {
-            self.adding = AddQueue::new(found.into());
+            self.adding = Adding::new(found);
         }
     }
 
@@ -516,14 +417,7 @@ impl App {
                 self.tool = None;
                 return;
             }
-            tag_tools::Outcome::Rename { tag, new_name } => (
-                self.library.rename_tag(tag, &new_name),
-                format!("Renamed tag to “{new_name}”."),
-            ),
-            tag_tools::Outcome::Move { from, to } => (
-                self.library.move_tag(from, &to).map(|_| ()),
-                format!("Changed tag to the existing “{to}”."),
-            ),
+            tag_tools::Outcome::Change(change) => (self.library.change_tag(&change), change.done_message()),
         };
         if self.report(result).is_none() {
             // Keep the dialog open, ready to fix the name; the error is in
@@ -566,8 +460,8 @@ impl App {
             ui.horizontal(|ui| {
                 let n = self.gallery.images().len();
                 ui.label(format!("{n} image{}", if n == 1 { "" } else { "s" }));
-                if let Some(Indexer { last: (done, total, _), .. }) = &self.indexer
-                    && *total > 0
+                if let Some(IndexProgress { done, total, .. }) = self.indexer.as_ref().map(Indexer::progress)
+                    && total > 0
                 {
                     ui.separator();
                     ui.weak(format!("Indexing for similarity search: {done}/{total}"));
@@ -693,11 +587,7 @@ impl App {
             self.status = Some(format!("Error: {e}"));
             return;
         }
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let mut status = match how {
-            Removal::Trash => format!("Moved {name} to the trash."),
-            Removal::Permanent => format!("Deleted {name}."),
-        };
+        let mut status = how.deleted_message(&path);
         if !warnings.is_empty() {
             status.push_str(&format!(" Warning: {}", warnings.join("; ")));
         }
@@ -713,12 +603,8 @@ impl App {
                 }
             }
             DeleteFrom::Adding | DeleteFrom::Replacing(_) => {
-                // Reported in the queue's summary when it ends.
-                if let Some(queue) = &mut self.adding {
-                    queue.deleted += 1;
-                }
                 self.status = Some(status);
-                self.next_in_queue();
+                self.next_in_queue(Handled::Deleted);
             }
         }
     }
@@ -727,8 +613,8 @@ impl App {
     /// [`Library::replace`]). If the library's image can't go to the trash,
     /// asks whether to delete it for good.
     fn replace(&mut self, existing: ImageId, how: Removal) {
-        let Some(queue) = &self.adding else { return };
-        let incoming = queue.current.path.clone();
+        let Some(adding) = &self.adding else { return };
+        let incoming = adding.current().to_path_buf();
         let old = self.library.db().image(existing).ok().flatten().map(|i| i.path);
         let prepared = self.fingerprints.take_prepared(&incoming);
         let result = self.library.replace(existing, &incoming, how, prepared);
@@ -741,17 +627,10 @@ impl App {
             self.status = Some(format!("Error: {e}"));
             return; // keep the dialog open so the error can be read
         }
-        let new_name = incoming.file_name().unwrap_or_default().to_string_lossy();
-        let mut status = format!("Added {new_name} in place of the library's similar image");
+        let mut status = how.replaced_message(old.as_deref(), &incoming);
         if let Some(old) = &old {
             self.fingerprints.forget(old);
-            let old_name = old.file_name().unwrap_or_default().to_string_lossy();
-            status = match how {
-                Removal::Trash => format!("Replaced {old_name} (now in the trash) with {new_name}"),
-                Removal::Permanent => format!("Replaced {old_name} (deleted) with {new_name}"),
-            };
         }
-        status.push('.');
         if !warnings.is_empty() {
             status.push_str(&format!(" Warning: {}", warnings.join("; ")));
         }
@@ -759,10 +638,7 @@ impl App {
         self.open_tags = None;
         let refreshed = self.gallery.refresh(self.library.db());
         self.report(refreshed);
-        if let Some(queue) = &mut self.adding {
-            queue.replaced += 1;
-        }
-        self.next_in_queue();
+        self.next_in_queue(Handled::Replaced);
     }
 
     /// Asks whether to delete a file for good after the trash failed.
@@ -968,20 +844,20 @@ impl App {
         if self.confirm_delete.is_some() {
             return; // the confirmation is about this dialog's image
         }
-        let Some(mut queue) = self.adding.take() else { return };
-        let next = queue.rest.front().map(|c| c.path.clone());
+        let Some(mut adding) = self.adding.take() else { return };
+        let path = adding.current().to_path_buf();
+        let next = adding.queue.upcoming().map(|c| c.path.clone());
         // Decoding is done in the background while the tags are chosen, so
         // saving only has to write the results.
-        let upcoming: Vec<&Path> = [Some(queue.current.path.as_path()), next.as_deref()].into_iter().flatten().collect();
+        let upcoming: Vec<&Path> = [Some(path.as_path()), next.as_deref()].into_iter().flatten().collect();
         self.fingerprints.prepare(&upcoming);
-        let shown = queue.dialog.show(ctx, &queue.current.path, false, next.as_deref(), self.env());
-        self.adding = Some(queue);
-        let Some(queue) = &mut self.adding else { return };
-        match shown {
+        let shown = adding.dialog.show(ctx, &path, false, next.as_deref(), self.env());
+        let tags = adding.dialog.editor.tags().to_vec();
+        let cancelled = adding.queue.cancelled_summary();
+        self.adding = Some(adding);
+        let handled = match shown {
             Outcome::Pending => return,
             Outcome::Save => {
-                let path = queue.current.path.clone();
-                let tags = queue.dialog.editor.tags().to_vec();
                 let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
                 let prepared = self.fingerprints.take_prepared(&path);
                 let result = self.library.add_prepared(&path, &tags, prepared);
@@ -990,13 +866,10 @@ impl App {
                 }
                 let refreshed = self.gallery.refresh(self.library.db());
                 self.report(refreshed);
-                if let Some(queue) = &mut self.adding {
-                    queue.added += 1;
-                }
+                Handled::Added
             }
-            Outcome::Skip => {}
+            Outcome::Skip => Handled::Skipped,
             Outcome::Delete => {
-                let path = queue.current.path.clone();
                 self.delete(path, Removal::Trash, DeleteFrom::Adding);
                 return;
             }
@@ -1005,22 +878,21 @@ impl App {
                 return;
             }
             Outcome::Cancel => {
-                let left = queue.rest.len() + 1;
-                self.status = Some(format!("{}; {left} not added.", queue.summary()));
+                self.status = Some(cancelled);
                 self.adding = None;
                 return;
             }
-        }
-        self.next_in_queue();
+        };
+        self.next_in_queue(handled);
     }
 
-    /// Moves the add queue on to its next image, or ends it.
-    fn next_in_queue(&mut self) {
-        let Some(queue) = self.adding.take() else { return };
-        let summary = queue.summary();
-        self.adding = queue.advance();
-        if self.adding.is_none() {
-            self.status = Some(format!("{summary}."));
+    /// Records what happened to the image being added and moves on to the
+    /// next one, or ends the queue with a summary.
+    fn next_in_queue(&mut self, handled: Handled) {
+        let Some(adding) = &mut self.adding else { return };
+        if !adding.advance(handled) {
+            self.status = Some(format!("{}.", adding.queue.summary()));
+            self.adding = None;
         }
     }
 }
@@ -1036,7 +908,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.thumbs.begin_frame(&ctx);
         self.viewer.begin_frame(&ctx);
-        self.fingerprints.begin_frame();
+        self.fingerprints.collect();
         self.poll_picker();
         self.poll_scan();
         self.poll_indexer();
