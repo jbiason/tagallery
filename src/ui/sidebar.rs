@@ -8,7 +8,7 @@
 //! Keys: Ctrl+F focuses the search box; Enter adds the first match; Esc
 //! clears the search. Tab moves between the grid and the sidebar; there, Up
 //! and Down go through the filter tags, the search box and the tag list, and
-//! Enter removes a filter tag or adds a listed one. A, D and R trigger the
+//! Enter removes a filter tag or adds a listed one. A, D and C trigger the
 //! buttons at the bottom while no text field has focus.
 
 use eframe::egui::{self, Id, Key, Modifiers, RichText};
@@ -233,7 +233,7 @@ impl Sidebar {
             if wide(ui, "Add folder…", "D").clicked() {
                 action = Some(Action::AddFolder);
             }
-            let change = wide(ui, "Change tag…", "R")
+            let change = wide(ui, "Change tag…", "C")
                 .on_hover_text("Rename a tag, or move its images to another tag");
             if change.clicked() {
                 action = Some(Action::Rename(None));
@@ -283,14 +283,14 @@ impl Sidebar {
     }
 }
 
-/// A, D and R: the same as the buttons at the bottom of the sidebar.
+/// A, D and C: the same as the buttons at the bottom of the sidebar.
 fn button_shortcut(ui: &egui::Ui) -> Option<Action> {
     ui.input_mut(|i| {
         let action = if i.consume_key(Modifiers::NONE, Key::A) {
             Action::AddImages
         } else if i.consume_key(Modifiers::NONE, Key::D) {
             Action::AddFolder
-        } else if i.consume_key(Modifiers::NONE, Key::R) {
+        } else if i.consume_key(Modifiers::NONE, Key::C) {
             Action::Rename(None)
         } else {
             return None;

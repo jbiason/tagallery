@@ -108,7 +108,7 @@ The sidebar on the right has:
 | Ctrl+F | Go to the tag search |
 | A | Add images… |
 | D | Add folder… |
-| R | Change tag… |
+| C | Change tag… |
 
 In the sidebar:
 
@@ -200,7 +200,7 @@ highlighted, so the arrow keys carry on from there.
 
 ### Changing a tag
 
-Click ✏ next to a tag in the sidebar, or **Change tag…** (R) to pick the
+Click ✏ next to a tag in the sidebar, or **Change tag…** (C) to pick the
 tag from a list, then type what it should become:
 
 - **A new name** renames the tag on every image that has it.
@@ -348,16 +348,6 @@ commands from [Getting started](#getting-started) with
 `assets/tagallery.desktop`. The icon is also built into the binary, but
 Wayland desktops ignore that and only show the icon from an installed
 desktop entry.
-
-## Releasing
-
-Versions follow [semantic versioning](https://semver.org). To publish a
-release, bump the version in `Cargo.toml`, commit, tag it as `vX.Y.Z`, push
-the commit and the tag, and run `CODEBERG_TOKEN=<token> ./release.sh`. The
-token needs read and write access to the repository. The script builds the
-tag in an Ubuntu 20.04 [distrobox](https://distrobox.it) named `ubuntu20`
-(with `build-essential` and Rust from rustup under `/opt/rust`), so the
-binary works with glibc 2.31 and newer, and uploads the archive to Codeberg.
 
 ## How it's put together
 
