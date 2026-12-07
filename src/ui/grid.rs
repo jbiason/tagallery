@@ -201,21 +201,27 @@ fn cell_ui(
     }
     let visuals = ui.visuals();
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, ROUNDING, visuals.extreme_bg_color);
 
     let mut failure = None;
+    // What the hover and highlight outline goes around: the picture itself
+    // once it's there (the rest of the cell is left empty), the whole cell
+    // before that.
+    let mut outline = rect;
     match thumbs.get(&image.path) {
         Thumbnail::Ready(texture) => {
             let size = texture.resolution_vec2();
-            let fitted = size * (side / size.max_elem());
+            let fitted = Rect::from_center_size(rect.center(), size * (side / size.max_elem()));
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-            painter.image(texture.id(), Rect::from_center_size(rect.center(), fitted), uv, Color32::WHITE);
+            painter.image(texture.id(), fitted, uv, Color32::WHITE);
+            outline = fitted;
         }
         Thumbnail::Loading => {
+            painter.rect_filled(rect, ROUNDING, visuals.extreme_bg_color);
             let spinner = Rect::from_center_size(rect.center(), vec2(24.0, 24.0));
             Spinner::new().paint_at(ui, spinner);
         }
         Thumbnail::Failed(err) => {
+            painter.rect_filled(rect, ROUNDING, visuals.extreme_bg_color);
             painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
@@ -230,7 +236,7 @@ fn cell_ui(
     if response.hovered() || highlighted {
         let width = if highlighted { 3.0 } else { 2.0 };
         let stroke = Stroke::new(width, ui.visuals().selection.stroke.color);
-        painter.rect_stroke(rect, ROUNDING, stroke, StrokeKind::Inside);
+        painter.rect_stroke(outline, ROUNDING, stroke, StrokeKind::Inside);
     }
 
     let path = image.path.display().to_string();
