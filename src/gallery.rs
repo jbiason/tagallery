@@ -113,6 +113,23 @@ impl Gallery {
         self.refresh(db)
     }
 
+    /// Filters by `tag` alone. Meant for a tag of the open image, which
+    /// then stays open (at its place in the new list).
+    pub fn filter_only(&mut self, db: &Database, tag: Tag) -> Result<()> {
+        self.filter = vec![tag];
+        self.refresh(db)
+    }
+
+    /// Adds `tag` to the filter. Meant for a tag of the open image, which
+    /// then stays open, unlike with [`Self::add_filter`].
+    pub fn narrow_filter(&mut self, db: &Database, tag: Tag) -> Result<()> {
+        if !self.filter.iter().any(|t| t.id == tag.id) {
+            self.filter.push(tag);
+            self.refresh(db)?;
+        }
+        Ok(())
+    }
+
     /// Opens the image at `index` in full view.
     pub fn open(&mut self, index: usize) {
         if index < self.images.len() {
@@ -199,6 +216,24 @@ mod tests {
         assert_eq!(related, ["x"]);
         g.remove_filter(&db, tag(&db, "y").id).unwrap();
         assert_eq!(g.images().len(), 4);
+    }
+
+    #[test]
+    fn filtering_by_a_tag_of_the_open_image_keeps_it_open() {
+        let (db, mut g) = setup();
+        g.add_filter(&db, tag(&db, "x")).unwrap();
+        g.open(1);
+        assert_eq!(selected(&g).as_deref(), Some("/b.jpg"));
+
+        g.filter_only(&db, tag(&db, "y")).unwrap();
+        assert_eq!(g.filter(), [tag(&db, "y")]);
+        assert_eq!(g.images().len(), 2);
+        assert_eq!(selected(&g).as_deref(), Some("/b.jpg"));
+
+        g.narrow_filter(&db, tag(&db, "x")).unwrap();
+        assert_eq!(g.filter(), [tag(&db, "y"), tag(&db, "x")]);
+        assert_eq!(g.images().len(), 1);
+        assert_eq!(selected(&g).as_deref(), Some("/b.jpg"));
     }
 
     #[test]

@@ -24,7 +24,7 @@ use std::thread;
 use eframe::egui::{self, Key, Modifiers};
 use tagallery::add_queue::{AddQueue, Handled};
 use tagallery::background::{FolderScan, IndexProgress, Indexer, ScanOutcome};
-use tagallery::db::ImageId;
+use tagallery::db::{ImageId, Tag};
 use tagallery::gallery::Gallery;
 use tagallery::library::{IMAGE_EXTENSIONS, Library, Removal, ScanCandidate};
 use tagallery::picture;
@@ -110,6 +110,17 @@ struct EditTags {
 /// Window title; the open image's path is appended in full view.
 pub const APP_TITLE: &str = concat!("Tagallery v", env!("CARGO_PKG_VERSION"));
 
+/// What a click on the full view's tag strip asks for.
+enum TagClick {
+    /// Filter by this tag alone.
+    Only(Tag),
+    /// Add this tag to the filter.
+    Add(Tag),
+}
+
+/// Background of the full view's info bar and tags: black, about two
+/// thirds opaque.
+const OVERLAY_FILL: egui::Color32 = egui::Color32::from_black_alpha(170);
 /// Seconds the full-view info bar stays visible after the mouse moves.
 const OVERLAY_SECONDS: f32 = 2.0;
 /// Height of the full view's bottom info bar, at egui's default text size
@@ -148,8 +159,8 @@ pub struct App {
     scan: Option<FolderScan>,
     /// Directory the file dialog starts in (last one used).
     last_dir: Option<PathBuf>,
-    /// Tag names of the image open in full view (cached per image).
-    open_tags: Option<(ImageId, Vec<String>)>,
+    /// Tags of the image open in full view (cached per image).
+    open_tags: Option<(ImageId, Vec<Tag>)>,
     /// Dimensions and file size of the image open in full view (cached per
     /// file), for the info bar.
     open_summary: Option<(PathBuf, String)>,
@@ -823,7 +834,7 @@ impl App {
             rect.max,
         );
         let painter = ui.painter();
-        painter.rect_filled(bar, 0.0, egui::Color32::from_black_alpha(170));
+        painter.rect_filled(bar, 0.0, OVERLAY_FILL);
         let font = fonts::scaled(ui, 14.0);
         let left = format!("{name}   {}/{total}", index + 1);
         painter.text(
@@ -847,16 +858,22 @@ impl App {
     /// corner (so they sit in the margin beside or below the image when
     /// there is one), with a drop shadow so they stay readable on light
     /// pictures. Lifted above the info bar while that is visible.
+    ///
+    /// Each tag works as a button, in the buttons' font, outlined (with a
+    /// shadow, like the text) over the info bar's see-through black: clicking its name
+    /// filters by that tag alone; the "+" after it (left out for tags
+    /// already in the filter, set apart by a divider) adds it to the
+    /// filter. Either way the image stays open.
     fn tag_strip(&mut self, ui: &mut egui::Ui, index: usize, bar_visible: bool) {
         const MARGIN: f32 = 12.0;
         /// Gap between the tags and the bottom edge (or the info bar).
         const BOTTOM_MARGIN: f32 = 6.0;
         let id = self.gallery.images()[index].id;
-        let tags = self.tags_of(id);
+        let tags = self.tags_of(id).to_vec();
         if tags.is_empty() {
             return;
         }
-        let text = tags.join("   ");
+        let filtered: Vec<_> = self.gallery.filter().iter().map(|t| t.id).collect();
 
         let view = ui.max_rect();
         let mut bottom = view.bottom() - BOTTOM_MARGIN;
@@ -864,27 +881,135 @@ impl App {
             bottom -= overlay_bar_height(ui);
         }
         let painter = ui.painter();
-        let wrap = (view.width() - 2.0 * MARGIN).max(100.0);
-        let galley = painter.layout(text, fonts::scaled(ui, 15.0), egui::Color32::WHITE, wrap);
-        let pos = egui::pos2(view.left() + MARGIN, bottom - galley.size().y);
-        for (offset, alpha) in [(2.0, 90), (1.0, 220)] {
-            painter.galley_with_override_text_color(
-                pos + egui::vec2(offset, offset),
-                galley.clone(),
-                egui::Color32::from_black_alpha(alpha),
-            );
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let padding = ui.spacing().button_padding;
+        let gap = ui.spacing().item_spacing;
+        let width = (view.width() - 2.0 * MARGIN).max(100.0);
+        let radius = ui.visuals().widgets.inactive.corner_radius;
+
+        // Lay the parts out in rows from (0, 0), a tag's name and its "+"
+        // kept on the same row; then move them so the last row ends at
+        // `bottom`.
+        let mut parts = Vec::new();
+        // Each tag's outline, and where the divider before its "+" goes.
+        let mut chips = Vec::new();
+        let (mut x, mut y, mut row_height) = (0.0, 0.0, 0.0_f32);
+        for tag in tags {
+            let mut chip = Vec::new();
+            if !filtered.contains(&tag.id) {
+                chip.push((String::from("+"), TagClick::Add(tag.clone())));
+            }
+            chip.insert(0, (tag.name.clone(), TagClick::Only(tag)));
+            let chip: Vec<_> = chip
+                .into_iter()
+                .map(|(text, click)| {
+                    let galley = painter.layout_no_wrap(text, font.clone(), egui::Color32::WHITE);
+                    let size = galley.size() + 2.0 * padding;
+                    (galley, size, click)
+                })
+                .collect();
+            let chip_width: f32 = chip.iter().map(|(_, size, _)| size.x).sum();
+            if x > 0.0 && x + chip_width > width {
+                x = 0.0;
+                y += row_height + gap.y;
+                row_height = 0.0;
+            }
+            let start = x;
+            let mut divider = None;
+            let count = chip.len();
+            for (n, (galley, size, click)) in chip.into_iter().enumerate() {
+                // Rounded on the outline's ends only.
+                let mut corners = radius;
+                if n > 0 {
+                    divider = Some(x);
+                    (corners.nw, corners.sw) = (0, 0);
+                }
+                if n + 1 < count {
+                    (corners.ne, corners.se) = (0, 0);
+                }
+                let rect = egui::Rect::from_min_size(egui::pos2(x, y), size);
+                parts.push((rect, corners, galley, click));
+                x += size.x;
+                row_height = row_height.max(size.y);
+            }
+            let height = parts.last().map_or(0.0, |(rect, ..)| rect.height());
+            let outline = egui::Rect::from_min_max(egui::pos2(start, y), egui::pos2(x, y + height));
+            chips.push((outline, divider));
+            x += 2.0 * gap.x;
         }
-        painter.galley(pos, galley, egui::Color32::WHITE);
+        let origin = egui::vec2(view.left() + MARGIN, bottom - (y + row_height));
+
+        // The info bar's see-through black behind each tag, so light pictures don't wash
+        // out the white text and outline.
+        for (rect, _) in &chips {
+            painter.rect_filled(rect.translate(origin), radius, OVERLAY_FILL);
+        }
+        let mut clicked = None;
+        for (i, (rect, corners, galley, click)) in parts.into_iter().enumerate() {
+            let rect = rect.translate(origin);
+            let hint = match &click {
+                TagClick::Only(tag) => format!("Show only images tagged “{}”", tag.name),
+                TagClick::Add(tag) => format!("Add “{}” to the filter", tag.name),
+            };
+            let response = ui
+                .interact(
+                    rect,
+                    egui::Id::unique("tag-strip").with(i),
+                    egui::Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(hint);
+            if response.hovered() || response.is_pointer_button_down_on() {
+                let visuals = ui.style().interact(&response);
+                painter.rect_filled(rect, corners, visuals.weak_bg_fill);
+            }
+            let pos = rect.min + padding;
+            for (offset, alpha) in [(2.0, 90), (1.0, 220)] {
+                painter.galley_with_override_text_color(
+                    pos + egui::vec2(offset, offset),
+                    galley.clone(),
+                    egui::Color32::from_black_alpha(alpha),
+                );
+            }
+            painter.galley(pos, galley, egui::Color32::WHITE);
+            if response.clicked() {
+                clicked = Some(click);
+            }
+        }
+        for (rect, divider) in chips {
+            let rect = rect.translate(origin);
+            let shadow = egui::Stroke::new(1.0, egui::Color32::from_black_alpha(160));
+            let line = egui::Stroke::new(1.0, egui::Color32::from_white_alpha(170));
+            for (offset, stroke) in [(1.0, shadow), (0.0, line)] {
+                let rect = rect.translate(egui::Vec2::splat(offset));
+                painter.rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
+                if let Some(x) = divider {
+                    let x = x + origin.x + offset;
+                    painter.vline(x, rect.y_range().shrink(1.0), stroke);
+                }
+            }
+        }
+
+        if let Some(click) = clicked {
+            let db = self.library.db();
+            let result = match click {
+                TagClick::Only(tag) => self.gallery.filter_only(db, tag),
+                TagClick::Add(tag) => self.gallery.narrow_filter(db, tag),
+            };
+            if let Err(e) = result {
+                self.status = Some(format!("Error: {e}"));
+            }
+        }
     }
 
-    fn tags_of(&mut self, id: ImageId) -> &[String] {
+    fn tags_of(&mut self, id: ImageId) -> &[Tag] {
         if self
             .open_tags
             .as_ref()
             .is_none_or(|(cached, _)| *cached != id)
         {
             let tags = self.library.db().tags_of(id).unwrap_or_default();
-            self.open_tags = Some((id, tags.into_iter().map(|t| t.name).collect()));
+            self.open_tags = Some((id, tags));
         }
         &self.open_tags.as_ref().expect("just set").1
     }
@@ -907,7 +1032,11 @@ impl App {
         let Some(image) = self.gallery.selected().cloned() else {
             return;
         };
-        let tags = self.tags_of(image.id).to_vec();
+        let tags: Vec<String> = self
+            .tags_of(image.id)
+            .iter()
+            .map(|t| t.name.clone())
+            .collect();
         let dialog = TagDialog::new("Edit tags".into(), TagEditor::new(tags), false);
         self.editing = Some(EditTags {
             image: image.id,

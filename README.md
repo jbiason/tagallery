@@ -178,8 +178,10 @@ Matches can show up while that happens.
 ### Full view
 
 Click a thumbnail, or highlight it and press Enter, to see the image
-filling the window. Its tags are shown in the bottom-left corner. Moving
-the mouse shows a bar with the file name and the keys.
+filling the window. Its tags are shown in the bottom-left corner: click
+one to show only the images with that tag, or the "+" after it to add it
+to the current filter; the image stays open either way. Moving the mouse
+shows a bar with the file name, its dimensions and size, and the keys.
 
 | Key | Action |
 |-----|--------|
