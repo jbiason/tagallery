@@ -2,6 +2,8 @@
 
 *An image gallery that sorts your pictures by tags instead of folders.*
 
+![Tagallery's main window: a grid of photos, with the tag list in the sidebar](docs/screenshot.png)
+
 ---
 
 > **A confession, before anything else.**
@@ -13,161 +15,248 @@
 
 ## What it does
 
-Tagallery shows every image in its library as a grid of thumbnails. You give
-each image tags when you add it, then find images by filtering on those tags
-rather than by digging through folders.
+Tagallery shows your images as a grid of thumbnails. You give each image
+tags when you add it, then find images by picking tags rather than by
+digging through folders.
 
-- **Tag on import.** Adding images asks for each one's tags. The list of
-  tags you already use narrows as you type, matching anywhere in the name
-  (names starting with the text come first). Anything else becomes a new tag
-  through the "Create" entry at the top of the list.
-- **Similar images.** Adding an image warns when the library already has
-  one that looks alike (resized, re-encoded, slightly edited or cropped a
-  little differently; for animations, any of several frames across the clip
-  counts), with its size. The 🔍 button next to a match shows both side by side, to keep the
-  library's image (the new one goes to the trash) or replace it with the new
-  one, which takes over its tags. In full view, S lists the images similar to the open one, with their
-  sizes and tags. Libraries from older versions are indexed (again, for
-  libraries from 1.2) in the background the first time they're opened.
-- **Delete.** Del deletes the image open in full view, or the one being
-  added. The file and its tag file go to the desktop's trash; if the trash
-  isn't available, Tagallery asks before deleting them for good.
-- **Filter by tags.** The sidebar narrows the grid to images that have every
-  tag in the filter, and suggests related tags found on the matching images.
-- **Full view.** Click a thumbnail (or pick it with the arrow keys and
-  press Enter) to open it filling the window, then move
-  through the filtered images with the arrow keys. The image's tags are
-  shown in the window's bottom-left corner.
-- **Tag maintenance.** Change a tag (✏ next to it in the sidebar, or
-  **Change tag…**): a new name renames it, and the name of another tag moves
-  its images to that tag and deletes it. Either way, the images' tag files
-  are updated.
+- **Tag as you add.** Each new image asks for its tags, suggesting the ones
+  you already use as you type.
+- **Filter by tags.** Pick tags in the sidebar to see only the images that
+  have all of them.
+- **Spot duplicates.** Adding an image warns when the library already has
+  one that looks the same, even resized, re-encoded or cropped a little
+  differently, and lets you compare the two side by side.
+- **Your files stay put.** Images are never copied, moved or renamed. Move
+  or sync the whole folder and the library keeps working.
+- **Tags travel with the images.** Each image's tags are also kept in a
+  small text file next to it, which doubles as a backup.
+- **Works from the keyboard.** Most buttons show their shortcut, and the
+  grid and sidebar can be used without the mouse.
 - **Formats:** JPEG, PNG, WebP, GIF (animated too), BMP and TIFF.
-- **Your files stay put.** Images are never copied or moved. The library is a
-  single SQLite file that stores their paths, relative to the folder it sits
-  in, so that folder can be moved or synced as a whole (see
-  [The library folder](#the-library-folder)).
-- **Sidecar files.** Next to each added image, Tagallery writes a thumbnail
-  (`.tmb_<filename>`) and its tags (`.<filename>.tag`, one tag per line).
-  Tags can travel with the images, and you can write the tag files yourself
-  before importing (see [Tagging before importing](#tagging-before-importing)).
-- **System fonts.** The interface uses your desktop's fonts and font size:
-  GNOME's interface and monospace fonts (including its large-text setting),
-  or KDE Plasma's general and fixed-width fonts. Elsewhere it falls back to
-  the system's default fonts (via fontconfig on Linux) at egui's sizes.
+- **Fits your desktop.** It uses your desktop's fonts and font size (GNOME
+  and KDE Plasma, including GNOME's large-text setting).
 
-## Download
+## Getting started
 
-Ready-made Linux binaries (x86_64) are on the
-[releases page](https://codeberg.org/jbiason/tagallery/releases). Each
-release has a `.tar.gz` with the binary, the desktop entry, the icons and
-the license, plus a `.sha256` file to check the download. The binary needs
-glibc 2.31 or newer (Ubuntu 20.04, Debian 11, Fedora 32, RHEL 9 or later;
-SteamOS works too).
+1. **Download** the latest `.tar.gz` for Linux (x86_64) from the
+   [releases page](https://codeberg.org/jbiason/tagallery/releases). It
+   needs glibc 2.31 or newer: Ubuntu 20.04, Debian 11, Fedora 32, RHEL 9 or
+   later, and SteamOS all work.
 
-```sh
-sha256sum -c tagallery-v1.0.0-x86_64-linux.tar.gz.sha256
-tar xzf tagallery-v1.0.0-x86_64-linux.tar.gz
-cd tagallery-v1.0.0-x86_64-linux
-./tagallery
-```
+2. **Unpack and run it** (replace `vX.Y.Z` with the version you
+   downloaded):
 
-To install it with the menu entry and icon, see
-[Desktop entry and icon](#desktop-entry-and-icon), using the files from the
-archive instead of the `target/release` and `assets` paths.
+   ```sh
+   sha256sum -c tagallery-vX.Y.Z-x86_64-linux.tar.gz.sha256   # optional check
+   tar xzf tagallery-vX.Y.Z-x86_64-linux.tar.gz
+   cd tagallery-vX.Y.Z-x86_64-linux
+   ./tagallery
+   ```
 
-## Building
+3. **Install it** (optional), to start it from your application menu and
+   see its icon in the taskbar. From the same folder:
 
-You'll need a recent stable Rust toolchain (the code uses the 2024 edition)
-and a C compiler and linker, since SQLite is compiled into the binary.
+   ```sh
+   install -Dm755 tagallery ~/.local/bin/tagallery
+   install -Dm644 tagallery.svg ~/.local/share/icons/hicolor/scalable/apps/tagallery.svg
+   install -Dm644 tagallery.desktop ~/.local/share/applications/tagallery.desktop
+   ```
 
-```sh
-cargo build --release
-```
+   The menu entry runs `tagallery`, so `~/.local/bin` must be in your
+   `PATH`.
 
-The binary ends up in `target/release/tagallery`. No database server or
-anything else to install.
+4. **Choose your library folder.** On the first run, Tagallery asks for the
+   folder that holds your pictures, for example `~/Pictures`. It keeps its
+   database there, in `tagallery.db`.
 
-Versions follow [semantic versioning](https://semver.org). To publish a
-release, bump the version in `Cargo.toml`, commit, tag it as `vX.Y.Z`, push
-the commit and the tag, and run `CODEBERG_TOKEN=<token> ./release.sh`. The
-token needs read and write access to the repository. The script builds the
-tag in an Ubuntu 20.04 [distrobox](https://distrobox.it) named `ubuntu20`
-(with `build-essential` and Rust from rustup under `/opt/rust`), so the
-binary works with glibc 2.31 and newer, and uploads the archive to Codeberg.
+5. **Add images.** Click **Add folder…** in the sidebar, choose a folder
+   (the library folder itself, or one inside it), and whether to include
+   its subfolders. Tagallery then shows each image that isn't in the
+   library yet and asks for its tags.
 
-### Desktop entry and icon
+6. **Find them again.** Click a tag in the sidebar to show only the images
+   that have it. Click more tags to narrow it down further.
 
-To start Tagallery from your application menu and show its icon in the
-taskbar, install the desktop entry and the icon:
+## Using Tagallery
 
-```sh
-install -Dm755 target/release/tagallery ~/.local/bin/tagallery
-install -Dm644 assets/tagallery.svg ~/.local/share/icons/hicolor/scalable/apps/tagallery.svg
-install -Dm644 assets/tagallery.desktop ~/.local/share/applications/tagallery.desktop
-```
+### The main window
 
-The desktop entry runs `tagallery`, so `~/.local/bin` must be in your
-`PATH` (or put the binary somewhere else that is). The icon is also built
-into the binary, but Wayland desktops ignore that and only show the icon
-from an installed desktop entry.
+The grid shows the images that match the filter: all of them when the
+filter is empty. Click a thumbnail to open it in [full view](#full-view).
 
-## Usage
+The sidebar on the right has:
 
-```sh
-# Open your vault (see "Vaults" below)
-tagallery
+- **Filter:** the tags you picked. Click one (it has a ✕) to take it out,
+  or **Clear** to start over.
+- **Search tags:** type to narrow the tag list.
+- **The tag list:** with an empty filter, every tag; otherwise the tags
+  found on the images shown, to narrow things down further. The number is
+  how many images have that tag. Click a tag to add it to the filter, or ✏
+  to [change it](#changing-a-tag).
+- **Add images…** to pick image files, **Add folder…** to add every image
+  in a folder that isn't in the library yet, and **Change tag…**.
+- **Add vault…**, at the top, to open another library (see
+  [Vaults](#vaults)).
 
-# Use a specific library instead; a directory means <dir>/tagallery.db
-tagallery --db-path ~/Pictures
-TAGALLERY_DB=~/Pictures tagallery
-```
+| Key | Action |
+|-----|--------|
+| ← → ↑ ↓ | Move the highlight between images |
+| Home / End | Highlight the first / last image |
+| Enter / Space | Open the highlighted image in full view |
+| Page Up / Page Down | Scroll by a screenful |
+| Tab | Switch between the grid and the sidebar |
+| Ctrl+F | Go to the tag search |
+| A | Add images… |
+| D | Add folder… |
+| R | Change tag… |
 
-Images are added from inside the app: **Add images…** in the sidebar picks
-files, and **Add folder…** finds the images in a folder that aren't in the
-library yet, asking whether to include subfolders. Either way, each image's
-tags are asked for in turn.
+In the sidebar:
+
+| Key | Action |
+|-----|--------|
+| ↑ / ↓ | Move through the filter's tags, the search box and the tag list |
+| Enter | In the search box, add the first matching tag to the filter. On a tag in the filter, take it out. On a tag in the list, add it |
+| Esc | In the search box, clear it. On a tag, go back to the grid |
+| Tab | Back to the grid |
+
+While you're typing in the search box, letters and the arrow keys go to
+the search, not to the grid.
+
+### Adding images
+
+**Add images…** and **Add folder…** show the new images one at a time,
+each in the tag dialog. Type a tag and press Enter to add it. The list
+below suggests the tags you already use, matching anywhere in the name;
+anything else becomes a new tag through the "Create" entry at the top.
+When the tags are right, **Save** (Ctrl+Enter) adds the image and moves on
+to the next one.
+
+- **Skip** leaves this image out and goes on to the next one.
+- **Cancel** (Esc) stops adding; the images not handled yet are left out.
+- **Delete** moves the image file to the trash (see
+  [Deleting images](#deleting-images)).
+- **Copy image** copies it to the clipboard.
+
+**Add folder…** first asks whether to include the folder's subfolders:
+press O for this folder only, S to include them, or Esc to cancel.
+
+The same dialog, without Skip and Delete, edits the tags of an image
+already in the library (E in full view).
+
+| Key | Action |
+|-----|--------|
+| Enter | Add the typed or highlighted tag |
+| ↑ / ↓ | Move through the suggestions |
+| Tab | Complete the highlighted suggestion |
+| Backspace | Remove the last tag (when nothing is typed) |
+| Ctrl+Enter | Save |
+| Del | Move the image to the trash (when adding, and nothing is typed) |
+| Ctrl+C | Copy the image (or the selected text, if any) |
+| Esc | Cancel |
+
+#### Similar images
+
+If the library already has images that look like the one being added,
+they're listed above the dialog's buttons, with their size compared to the
+new one. "Looks like" survives resizing, re-encoding, small edits and
+slightly different crops. For animations, any of several frames across the
+clip can match.
+
+The 🔍 next to a match opens both images side by side, with their size,
+file size and tags:
+
+- **Keep this and delete incoming** (K): the new image goes to the trash,
+  and the library's image stays.
+- **Replace with incoming** (R): the library's image goes to the trash,
+  and the new one is added with all of its tags.
+- **Close** (Esc): back to the tag dialog, nothing changes.
+
+The first time you open a library from an older version, Tagallery looks
+through its images in the background so they can be found as similar.
+Matches can show up while that happens.
+
+### Full view
+
+Click a thumbnail, or highlight it and press Enter, to see the image
+filling the window. Its tags are shown in the bottom-left corner. Moving
+the mouse shows a bar with the file name and the keys.
+
+| Key | Action |
+|-----|--------|
+| ← / → | Previous / next image (of those matching the filter) |
+| Home / End | First / last image |
+| E | Edit the image's tags |
+| S | List the images similar to this one |
+| Del | Move the image to the trash |
+| Ctrl+C | Copy the image to the clipboard |
+| F11 | Fullscreen |
+| Esc | Back to the grid |
+
+S lists the images that look like the one open, with their sizes and
+tags. Click one to open it; S or Esc closes the list.
+
+When you go back to the grid, the image you were looking at is
+highlighted, so the arrow keys carry on from there.
+
+### Changing a tag
+
+Click ✏ next to a tag in the sidebar, or **Change tag…** (R) to pick the
+tag from a list, then type what it should become:
+
+- **A new name** renames the tag on every image that has it.
+- **The name of another tag** moves all its images to that tag and deletes
+  the old one. Use this to merge tags.
+
+The line under the name tells you which of the two will happen, and how
+many images it affects. Either way, the images' tag files are updated.
+
+| Key | Action |
+|-----|--------|
+| (type) | Search the tag list |
+| ↑ / ↓ | Move through the tag list, or the tags suggested under the name |
+| Enter | Pick the highlighted tag; otherwise confirm |
+| Tab | Take the highlighted suggestion |
+| Esc | Close the tag list, or the dialog |
+
+### Deleting images
+
+Del deletes the image open in full view, or the one being added. The file
+and its tag file go to your desktop's trash, so you can get them back from
+there. If the trash isn't available, Tagallery asks before deleting them
+for good.
 
 ### Vaults
 
-A vault is a library you have registered: a folder holding the images and
-their database, `tagallery.db`. The list lives in
-`~/.config/tagallery/tagallery.toml` (on Windows, in `%APPDATA%\tagallery`).
+A vault is a library you've registered: a folder holding images and their
+database. You can have several, say one for photos and one for
+wallpapers.
 
-- On the first run, Tagallery asks you to choose the folder for your first
-  vault.
-- With a single vault, it opens straight away.
-- With several, it starts with the vault list, where you can open a vault
-  or delete it from the list. Deleting only removes the entry; the folder,
+- With a single vault, Tagallery opens it straight away.
+- With several, it starts with the vault list, where you can open one or
+  delete it from the list. Deleting only removes the entry: the folder,
   its images and its database are left alone. The last vault can't be
   deleted.
 - **Add vault…**, at the top of the sidebar, registers another folder and
   switches to it.
 
-`--db-path` (or `TAGALLERY_DB`) skips all of this and opens that library.
+The list is kept in `~/.config/tagallery/tagallery.toml`.
 
 ### The library folder
 
-The folder the database file is in is the *library folder*. Images must
-be in it or in a folder below it; adding images from anywhere else fails
-with an error. Paths are stored relative to it, so you can move, copy or
-sync the whole folder (database and images together) and the library keeps
-working.
+The folder the database is in is the *library folder*. Images must be in
+it or in a folder below it; images from anywhere else are refused. Paths
+are stored relative to it, so you can move, copy or sync the whole folder,
+database and images together, and the library keeps working.
 
-Symbolic links are followed before checking: a link inside the library
-folder that leads outside it counts as outside, and **Add folder…** skips
-it. A link leading to an image inside the folder is added under the
-image's real path, so it isn't added twice. Linked folders are never
-looked into.
-
-Libraries created before this rule keep working: paths inside the library
-folder are converted the first time the library is opened, and images
-outside it stay where they are, stored with their full path.
+Symbolic links are followed first: a link inside the library folder that
+leads outside it counts as outside, and **Add folder…** skips it. A link
+to an image inside the folder is added under the image's real path, so it
+isn't added twice. Linked folders are never looked into.
 
 ### Tagging before importing
 
-You don't have to type every tag in the app. Before importing, write a tag
-file next to each image: a hidden file named after the full image name,
+You don't have to type every tag in the app. Before adding images, write a
+tag file next to each one: a hidden file named after the full image name,
 extension included, with one tag per line.
 
 ```
@@ -182,97 +271,100 @@ holiday
 ```
 
 Blank lines and spaces around tags are ignored, and repeated tags are
-dropped (case doesn't matter). When the image is imported, these tags come
-pre-filled in the tag dialog, ready to accept or change. Since the tag
-files are plain text, a script can generate them from wherever your tags
-already live.
+dropped (case doesn't matter). When the image is added, these tags come
+already filled in, ready to save or change. Since the tag files are plain
+text, a script can generate them from wherever your tags already live.
 
-Tagallery keeps the files up to date when you edit tags in the app, so
-they also work as a backup. Delete the database, add the folder again, and
-every image comes back with its tags filled in.
+Tagallery keeps the files up to date when you change tags in the app, so
+they also work as a backup: if the database is lost, add the folder again
+and every image comes back with its tags filled in.
 
-### Keys
+### Command line
 
-**Grid**
+```sh
+tagallery                          # open your vault, or the vault list
+tagallery --db-path ~/Pictures     # open this library instead
+TAGALLERY_DB=~/Pictures tagallery  # the same
+```
 
-| Key      | Action                 |
-|----------|------------------------|
-| Ctrl+F   | Focus the tag search   |
-| Tab      | Switch between the grid and the sidebar (the search box) |
-| A        | Add images (outside the search box) |
-| D        | Add a folder (outside the search box) |
-| R        | Change a tag (outside the search box) |
-| Page Up / Page Down | Scroll by a screenful of rows |
-| ← → ↑ ↓  | Move the highlight between images (outside the search box) |
-| Enter / Space | Open the highlighted image in full view (outside the search box) |
-| Home / End | Highlight the first / last image (outside the search box) |
+`--db-path` takes the database file, or the folder holding it (meaning
+`tagallery.db` in it), and skips the vault list.
 
-**Sidebar**
+## Questions
 
-| Key      | Action                                   |
-|----------|------------------------------------------|
-| ↑ / ↓    | Move through the filter's tags, the search box and the tag list |
-| Enter    | In the search box, add the first matching tag to the filter; on a filter tag, remove it; on a listed tag, add it |
-| Esc      | Clear the search; on a tag, go back to the grid |
-| Tab      | Back to the grid                         |
+**What are the hidden files next to my images?** For each image added,
+Tagallery writes a thumbnail (`.tmb_<name>`) and its tags
+(`.<name>.tag`). Their names start with a dot, so file managers hide
+them.
 
-**Full view**
+**How do I move my library to another disk?** Move the whole library
+folder, database included. Then use **Add vault…** to register the new
+location, and delete the old entry from the vault list.
 
-| Key        | Action                     |
-|------------|----------------------------|
-| ← / →      | Previous / next image      |
-| Home / End | First / last image         |
-| E          | Edit this image's tags     |
-| S          | Show similar images (click one to open it; S or Esc closes) |
-| Del        | Move the image to the trash |
-| Ctrl+C     | Copy the image to the clipboard |
-| F11        | Toggle fullscreen          |
-| Esc        | Back to the grid           |
+**I deleted or moved an image outside Tagallery. Now what?** It stays in
+the grid (its thumbnail may even still show), but it can't be opened.
+Open it anyway and press Del: since the file is already gone, Tagallery
+just forgets it. If you moved it within the library folder, add
+it again from its new place.
 
-**Tag dialog**
+**Does it work on Windows or macOS?** There are no ready-made binaries,
+and it's only tested on Linux, but it may build from source (see
+[Building](#building)).
 
-| Key          | Action                                   |
-|--------------|------------------------------------------|
-| Enter        | Add the typed or highlighted tag         |
-| Tab          | Complete the highlighted suggestion      |
-| ↑ / ↓        | Move through the suggestions             |
-| Backspace    | Remove the last tag (when the input is empty) |
-| Del          | Move the image to the trash (when adding, and the input is empty) |
-| Ctrl+Enter   | Save                                     |
-| Ctrl+C       | Copy the image to the clipboard (copies the text instead when some is selected in the input) |
+## Uninstalling
 
-**Compare (🔍 on a similar image, while adding)**
+Remove the program, its menu entry and icon, and its list of vaults:
 
-| Key | Action                                             |
-|-----|----------------------------------------------------|
-| K   | Keep the library's image, move the new one to the trash |
-| R   | Replace the library's image with the new one       |
-| Esc | Close, back to adding                              |
+```sh
+rm ~/.local/bin/tagallery
+rm ~/.local/share/applications/tagallery.desktop
+rm ~/.local/share/icons/hicolor/scalable/apps/tagallery.svg
+rm -r ~/.config/tagallery
+```
 
-**Add folder**
+Your images are untouched. Each library folder still has its
+`tagallery.db`, and the hidden files next to the images. If you don't need
+them anymore, delete `tagallery.db` and the thumbnails; for example, this
+deletes every `.tmb_` file under `~/Pictures`:
 
-| Key | Action                       |
-|-----|------------------------------|
-| O   | Add this folder only         |
-| S   | Include its subfolders       |
-| Esc | Cancel                       |
+```sh
+find ~/Pictures -name '.tmb_*' -delete
+```
 
-**Change tag**
+You may want to keep the `.tag` files: they hold your tags, in plain text.
 
-| Key          | Action                                   |
-|--------------|------------------------------------------|
-| (type)       | Search the tag dropdown                  |
-| ↑ / ↓        | Move through the dropdown's matches, or the "Change to" suggestions |
-| Enter        | Pick the highlighted tag; otherwise confirm |
-| Tab          | Take the highlighted "Change to" suggestion |
-| Esc          | Close the dropdown, or the dialog        |
+## Building
+
+You'll need a recent stable Rust toolchain (the code uses the 2024 edition)
+and a C compiler and linker, since SQLite is compiled into the binary.
+
+```sh
+cargo build --release
+```
+
+The binary ends up in `target/release/tagallery`. To install it, use the
+commands from [Getting started](#getting-started) with
+`target/release/tagallery`, `assets/tagallery.svg` and
+`assets/tagallery.desktop`. The icon is also built into the binary, but
+Wayland desktops ignore that and only show the icon from an installed
+desktop entry.
+
+## Releasing
+
+Versions follow [semantic versioning](https://semver.org). To publish a
+release, bump the version in `Cargo.toml`, commit, tag it as `vX.Y.Z`, push
+the commit and the tag, and run `CODEBERG_TOKEN=<token> ./release.sh`. The
+token needs read and write access to the repository. The script builds the
+tag in an Ubuntu 20.04 [distrobox](https://distrobox.it) named `ubuntu20`
+(with `build-essential` and Rust from rustup under `/opt/rust`), so the
+binary works with glibc 2.31 and newer, and uploads the archive to Codeberg.
 
 ## How it's put together
 
 The core (`src/lib.rs` and its modules: database, library, gallery state,
-tag files, thumbnails) knows nothing about any GUI toolkit. The egui front
-end lives in `src/ui/`. The idea is that a different interface could be put
-on top one day.
+tag files, thumbnails, similarity) knows nothing about any GUI toolkit. The
+egui front end lives in `src/ui/`. The idea is that a different interface
+could be put on top one day.
 
 The idea is mine, anyway. I'm told the code agrees.
 
