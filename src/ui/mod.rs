@@ -859,8 +859,7 @@ impl App {
     /// there is one), with a drop shadow so they stay readable on light
     /// pictures. Lifted above the info bar while that is visible.
     ///
-    /// Each tag works as a button, in the buttons' font, outlined (with a
-    /// shadow, like the text) over the info bar's see-through black: clicking its name
+    /// Each tag works as a button, in the buttons' font, outlined over the info bar's see-through black: clicking its name
     /// filters by that tag alone; the "+" after it (left out for tags
     /// already in the filter, set apart by a divider) adds it to the
     /// filter. Either way the image stays open.
@@ -978,15 +977,10 @@ impl App {
         }
         for (rect, divider) in chips {
             let rect = rect.translate(origin);
-            let shadow = egui::Stroke::new(1.0, egui::Color32::from_black_alpha(160));
             let line = egui::Stroke::new(1.0, egui::Color32::from_white_alpha(170));
-            for (offset, stroke) in [(1.0, shadow), (0.0, line)] {
-                let rect = rect.translate(egui::Vec2::splat(offset));
-                painter.rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
-                if let Some(x) = divider {
-                    let x = x + origin.x + offset;
-                    painter.vline(x, rect.y_range().shrink(1.0), stroke);
-                }
+            painter.rect_stroke(rect, radius, line, egui::StrokeKind::Inside);
+            if let Some(x) = divider {
+                painter.vline(x + origin.x, rect.y_range().shrink(1.0), line);
             }
         }
 
