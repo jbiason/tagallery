@@ -498,8 +498,8 @@ impl App {
     // -------------------------------------------------------------- grid
 
     fn grid_ui(&mut self, ui: &mut egui::Ui) {
-        if self.adding.is_none() {
-            // Free full-size previews left over from the add dialog.
+        if self.adding.is_none() && self.editing.is_none() {
+            // Free full-size previews left over from the tag dialogs.
             self.viewer.clear();
         }
         let action = egui::Panel::right("filter")
