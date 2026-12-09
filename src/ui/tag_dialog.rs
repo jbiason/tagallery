@@ -10,7 +10,8 @@
 //! containing the text otherwise (see [`TagEditor`]).
 //!
 //! Keys while typing: ↑/↓ pick a suggestion, Enter adds it, Tab completes the
-//! text, Backspace on empty input removes the last tag, Ctrl+Enter saves,
+//! text, Backspace on empty input removes the last tag, Ctrl+Enter saves (so
+//! does Enter on empty input with nothing picked: type a tag, Enter, Enter),
 //! Esc cancels. Ctrl+C copies the image to the clipboard (unless text is
 //! selected in the input, which it then copies as usual). When deleting is
 //! allowed, Delete on empty input deletes the image.
@@ -300,10 +301,15 @@ impl TagDialog {
 
         self.chips(ui);
         ui.add_space(4.0);
-        self.input(ui, db);
+        if self.input(ui, db) {
+            outcome = Some(Outcome::Save);
+        }
 
         ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-            let mut hint = vec!["Ctrl+Enter to save", "Ctrl+C to copy the image"];
+            let mut hint = vec![
+                "Enter (with nothing typed) or Ctrl+Enter to save",
+                "Ctrl+C to copy the image",
+            ];
             if self.deletable {
                 hint.push("Del (with no text typed) to delete it");
             }
@@ -441,13 +447,22 @@ impl TagDialog {
     }
 
     /// The text field. Navigation keys are consumed *before* the TextEdit
-    /// sees them so it keeps focus and doesn't move the cursor.
-    fn input(&mut self, ui: &mut egui::Ui, db: &Database) {
+    /// sees them so it keeps focus and doesn't move the cursor. Returns
+    /// whether Enter asked to save.
+    fn input(&mut self, ui: &mut egui::Ui, db: &Database) -> bool {
         let id = input_id();
+        let mut save = false;
         if ui.memory(|m| m.has_focus(id)) {
             ui.input_mut(|i| {
                 if i.consume_key(Modifiers::NONE, Key::Enter) {
-                    self.editor.commit();
+                    // Nothing typed or picked to add: Enter saves instead,
+                    // so a tag's Enter followed by another one saves.
+                    if self.editor.input().trim().is_empty() && self.editor.highlighted().is_none()
+                    {
+                        save = true;
+                    } else {
+                        self.editor.commit();
+                    }
                 }
                 if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
                     self.editor.highlight_next();
@@ -479,6 +494,7 @@ impl TagDialog {
         if let Err(e) = self.editor.refresh(db) {
             ui.colored_label(ui.visuals().error_fg_color, e.to_string());
         }
+        save
     }
 
     fn suggestions(&mut self, ui: &mut egui::Ui) {

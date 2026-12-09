@@ -128,7 +128,8 @@ the search, not to the grid.
 each in the tag dialog. Type a tag and press Enter to add it. The list
 below suggests the tags you already use, matching anywhere in the name;
 anything else becomes a new tag through the "Create" entry at the top.
-When the tags are right, **Save** (Ctrl+Enter) adds the image and moves on
+When the tags are right, **Save** (Ctrl+Enter, or Enter with nothing
+typed: a tag's Enter followed by another one) adds the image and moves on
 to the next one.
 
 - **Skip** leaves this image out and goes on to the next one.
@@ -140,6 +141,14 @@ to the next one.
 **Add folder…** first asks whether to include the folder's subfolders:
 press O for this folder only, S to include them, or Esc to cancel.
 
+A strip along the bottom of the dialog shows the images added so far, the
+one being added (outlined) and the next one (dimmed). To fix an image
+added earlier, go back to it with Alt+← (or click it): it shows with its
+saved tags. Saving then updates them and moves one image forward, Delete
+removes it from the library and moves it to the trash, and **Back** (Esc)
+returns to the image being added, with whatever you had typed for it
+still there. Alt+→ moves forward, up to the image being added.
+
 The same dialog, without Skip and Delete, edits the tags of an image
 already in the library (E in full view).
 
@@ -150,6 +159,8 @@ already in the library (E in full view).
 | Tab | Complete the highlighted suggestion |
 | Backspace | Remove the last tag (when nothing is typed) |
 | Ctrl+Enter | Save |
+| Enter | Save, when nothing is typed or highlighted |
+| Alt+← / Alt+→ | Move through the images added so far (when adding) |
 | Del | Move the image to the trash (when adding, and nothing is typed) |
 | Ctrl+C | Copy the image (or the selected text, if any) |
 | Esc | Cancel |
