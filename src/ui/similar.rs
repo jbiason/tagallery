@@ -77,19 +77,38 @@ pub fn compact_ui(
     if indexing {
         ui.weak("Still indexing the library; there may be more.");
     }
+    let width = ui.available_width();
     let action = egui::ScrollArea::vertical()
         .id_salt("similar-compact")
         .max_height(COMPACT_LIST_HEIGHT)
         // Not limited by the space left: the add dialog sizes the space
         // from this section's height (see `TagDialog::side`).
         .min_scrolled_height(COMPACT_LIST_HEIGHT)
-        .show(ui, |ui| rows_ui(ui, found, thumbs, 48.0, |_| false, true))
+        .show(ui, |ui| {
+            rows_ui(ui, found, thumbs, 48.0, width, |_| false, true)
+        })
         .inner;
     match action {
         Some(RowAction::Compare(i)) => Some(found.rows[i].similar.clone()),
         _ => None,
     }
 }
+
+/// The compare button's real size, so it fits exactly in the space kept
+/// for it at the end of each row.
+fn compare_button_size(ui: &egui::Ui) -> egui::Vec2 {
+    let text = egui::WidgetText::from(COMPARE_ICON).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Button,
+    );
+    let padding = ui.spacing().button_padding;
+    let size = text.size() + 2.0 * padding;
+    egui::vec2(size.x, size.y.max(ui.spacing().interact_size.y))
+}
+
+const COMPARE_ICON: &str = "🔍";
 
 enum RowAction {
     /// The row was clicked.
@@ -101,11 +120,18 @@ enum RowAction {
 /// The matches, one per row: thumbnail, name, size, closeness and (if
 /// loaded) tags. Rows for which `clickable` holds can be clicked; with
 /// `compare`, each row has a button to compare it with the searched image.
+///
+/// Rows are laid out to exactly `width`, which callers take from outside
+/// the scroll area holding the list. Positions taken from inside it would
+/// follow the scroll area's size, which comes from last frame's content: a
+/// row a little too wide would widen the list and move everything placed
+/// from its right edge (the compare button) a little further every frame.
 fn rows_ui(
     ui: &mut egui::Ui,
     found: &Found,
     thumbs: &mut ThumbnailCache,
     thumb_side: f32,
+    width: f32,
     clickable: impl Fn(ImageId) -> bool,
     compare: bool,
 ) -> Option<RowAction> {
@@ -113,7 +139,14 @@ fn rows_ui(
     for (index, row) in found.rows.iter().enumerate() {
         let print = &row.similar.fingerprint;
         let path = &row.similar.image.path;
-        let button_side = ui.spacing().interact_size.y;
+        let gap = ui.spacing().item_spacing.x;
+        let button_size = compare_button_size(ui);
+        // Thumbnail | text | button: whatever the fixed parts leave.
+        let mut text_width = width - thumb_side - gap;
+        if compare {
+            text_width -= button_size.x + gap;
+        }
+        let text_width = text_width.max(0.0);
         let inner = ui.horizontal(|ui| {
             let (rect, _) =
                 ui.allocate_exact_size(egui::vec2(thumb_side, thumb_side), Sense::hover());
@@ -137,12 +170,7 @@ fn rows_ui(
                 }
             }
             ui.vertical(|ui| {
-                if compare {
-                    // Room for the button on the right.
-                    ui.set_max_width(
-                        ui.available_width() - button_side - ui.spacing().item_spacing.x,
-                    );
-                }
+                ui.set_width(text_width);
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
                 ui.label(format!(
@@ -159,12 +187,11 @@ fn rows_ui(
             if compare {
                 // At the right edge, centred on the row.
                 let center = egui::pos2(
-                    ui.max_rect().right() - button_side / 2.0,
+                    rect.left() + width - button_size.x / 2.0,
                     ui.min_rect().center().y,
                 );
-                let place =
-                    egui::Rect::from_center_size(center, egui::vec2(button_side, button_side));
-                let button = ui.put(place, egui::Button::new("🔍"));
+                let place = egui::Rect::from_center_size(center, button_size);
+                let button = ui.put(place, egui::Button::new(COMPARE_ICON));
                 if button
                     .on_hover_text("Compare side by side with the image being added")
                     .clicked()
@@ -260,11 +287,12 @@ impl SimilarDialog {
                     ui.weak("No similar images in the library.");
                 }
                 State::Ready(found) => {
+                    let width = ui.available_width();
                     egui::ScrollArea::vertical()
                         .max_height(max_height)
                         .show(ui, |ui| {
                             if let Some(RowAction::Open(id)) =
-                                rows_ui(ui, found, thumbs, 96.0, &in_gallery, false)
+                                rows_ui(ui, found, thumbs, 96.0, width, &in_gallery, false)
                             {
                                 outcome = Outcome::Open(id);
                             }
