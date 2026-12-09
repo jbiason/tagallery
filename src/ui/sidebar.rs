@@ -5,11 +5,11 @@
 //! Right-hand filter sidebar: active filter tags, a search box, and the list
 //! of related tags (every tag when no filter is active) to narrow it down.
 //!
-//! Keys: Ctrl+F focuses the search box; Enter adds the first match; Esc
-//! clears the search. Tab moves between the grid and the sidebar; there, Up
-//! and Down go through the filter tags, the search box and the tag list, and
-//! Enter removes a filter tag or adds a listed one. A, D and C trigger the
-//! buttons at the bottom while no text field has focus.
+//! Keys: Ctrl+F focuses the search box; Enter adds the first match of what
+//! is typed; Esc clears the search. Tab moves between the grid and the
+//! sidebar; there, Up and Down go through the filter tags, the search box
+//! and the tag list, and Enter removes a filter tag or adds a listed one. A,
+//! D and C trigger the buttons at the bottom while no text field has focus.
 
 use eframe::egui::{self, Id, Key, Modifiers, RichText};
 use tagallery::db::{Tag, TagId};
@@ -222,7 +222,11 @@ impl Sidebar {
                 .desired_width(f32::INFINITY),
         );
         if search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-            if let Some(first) = matches.first() {
+            // With nothing typed, everything matches: Enter then does
+            // nothing rather than add whichever tag happens to be first.
+            if !self.query.trim().is_empty()
+                && let Some(first) = matches.first()
+            {
                 action = Some(Action::Add(first.tag.clone()));
             }
             search.request_focus();
