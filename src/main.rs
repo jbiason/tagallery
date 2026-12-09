@@ -48,6 +48,7 @@ fn main() -> anyhow::Result<()> {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title(ui::APP_TITLE)
             .with_inner_size([1200.0, 800.0])
+            .with_maximized(true)
             .with_app_id("tagallery")
             .with_icon(
                 eframe::icon_data::from_png_bytes(include_bytes!("../assets/tagallery.png"))
