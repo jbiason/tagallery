@@ -8,6 +8,7 @@
 mod compare;
 mod fonts;
 mod grid;
+mod queue_strip;
 mod sidebar;
 mod similar;
 mod tag_dialog;
@@ -22,9 +23,9 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
 use eframe::egui::{self, Key, Modifiers};
-use tagallery::add_queue::{AddQueue, Handled};
+use tagallery::add_queue::{AddQueue, Done, Handled};
 use tagallery::background::{FolderScan, IndexProgress, Indexer, ScanOutcome};
-use tagallery::db::{ImageId, Tag};
+use tagallery::db::{Database, ImageId, Tag};
 use tagallery::gallery::Gallery;
 use tagallery::library::{IMAGE_EXTENSIONS, Library, Removal, ScanCandidate};
 use tagallery::picture;
@@ -44,13 +45,27 @@ pub use vaults::Root;
 struct Adding {
     queue: AddQueue,
     dialog: TagDialog,
+    /// An image added earlier in the queue, being looked at again. The
+    /// current image's dialog is kept as it was meanwhile.
+    past: Option<Past>,
+}
+
+/// The tag dialog of an image added earlier in the queue.
+struct Past {
+    /// Which of the queue's added images ([`AddQueue::done`]).
+    index: usize,
+    dialog: TagDialog,
 }
 
 impl Adding {
     fn new(candidates: Vec<ScanCandidate>) -> Option<Self> {
         let queue = AddQueue::new(candidates)?;
         let dialog = Self::dialog_for(&queue);
-        Some(Self { queue, dialog })
+        Some(Self {
+            queue,
+            dialog,
+            past: None,
+        })
     }
 
     fn dialog_for(queue: &AddQueue) -> TagDialog {
@@ -75,6 +90,101 @@ impl Adding {
     fn current(&self) -> &Path {
         &self.queue.current().path
     }
+
+    /// Which added image is shown again (`None`: the current one).
+    fn selected(&self) -> Option<usize> {
+        self.past.as_ref().map(|p| p.index)
+    }
+
+    /// Shows the `index`th added image again, with its tags as saved, or
+    /// goes back to the current image (`None`, or no such image).
+    fn select(&mut self, index: Option<usize>, db: &Database) {
+        let index = index.filter(|&i| i < self.queue.done().len());
+        if index == self.selected() {
+            return;
+        }
+        self.past = index.map(|index| {
+            let done = &self.queue.done()[index];
+            let tags: Vec<String> = db
+                .tags_of(done.image)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|t| t.name)
+                .collect();
+            let (_, total) = self.queue.position();
+            let title = format!("Added image ({} of {total})", done.position);
+            let mut dialog = TagDialog::new(title, TagEditor::new(tags), false);
+            dialog.deletable = true;
+            dialog.revisiting = true;
+            Past { index, dialog }
+        });
+        if self.past.is_none() {
+            self.dialog.reveal_strip();
+        }
+    }
+
+    /// One image back in the queue (Alt+←).
+    fn back(&mut self, db: &Database) {
+        let target = match self.selected() {
+            None => self.queue.done().len().checked_sub(1),
+            Some(index) => index.checked_sub(1),
+        };
+        if target.is_some() {
+            self.select(target, db);
+        }
+    }
+
+    /// One image forward (Alt+→), no further than the current one.
+    fn forward(&mut self, db: &Database) {
+        if let Some(index) = self.selected() {
+            self.select(Some(index + 1), db);
+        }
+    }
+
+    /// An item of [`Self::strip`] was clicked.
+    fn pick(&mut self, item: usize, db: &Database) {
+        let added = self.queue.done().len();
+        if item <= added {
+            // Past the added images is the current one.
+            self.select((item < added).then_some(item), db);
+        }
+    }
+
+    /// The `index`th added image was deleted: shows the one after it.
+    fn forgot(&mut self, index: usize, db: &Database) {
+        self.queue.forget(index);
+        self.past = None;
+        self.select(Some(index), db);
+    }
+
+    /// The queue strip: the added images, the current one and the next.
+    fn strip(&self) -> Vec<queue_strip::Item> {
+        let selected = self.selected();
+        let mut items: Vec<_> = self
+            .queue
+            .done()
+            .iter()
+            .enumerate()
+            .map(|(i, done)| queue_strip::Item {
+                path: done.path.clone(),
+                kind: queue_strip::Kind::Added,
+                selected: selected == Some(i),
+            })
+            .collect();
+        items.push(queue_strip::Item {
+            path: self.current().to_path_buf(),
+            kind: queue_strip::Kind::Current,
+            selected: selected.is_none(),
+        });
+        if let Some(next) = self.queue.upcoming() {
+            items.push(queue_strip::Item {
+                path: next.path.clone(),
+                kind: queue_strip::Kind::Next,
+                selected: false,
+            });
+        }
+        items
+    }
 }
 
 /// Where a deletion was asked from, to know what to do after it.
@@ -82,6 +192,8 @@ impl Adding {
 enum DeleteFrom {
     FullView,
     Adding,
+    /// The add dialog, revisiting the queue's `n`th added image.
+    AddedEarlier(usize),
     /// Replacing this library image with the one being added.
     Replacing(ImageId),
 }
@@ -672,6 +784,15 @@ impl App {
                 self.status = Some(status);
                 self.next_in_queue(Handled::Deleted);
             }
+            DeleteFrom::AddedEarlier(index) => {
+                self.status = Some(status);
+                self.open_tags = None;
+                let refreshed = self.gallery.refresh(self.library.db());
+                self.report(refreshed);
+                if let Some(adding) = &mut self.adding {
+                    adding.forgot(index, self.library.db());
+                }
+            }
         }
     }
 
@@ -699,10 +820,13 @@ impl App {
             return;
         }
         let warnings = self.library.take_warnings();
-        if let Err(e) = result {
-            self.status = Some(format!("Error: {e}"));
-            return; // keep the dialog open so the error can be read
-        }
+        let id = match result {
+            Ok(id) => id,
+            Err(e) => {
+                self.status = Some(format!("Error: {e}"));
+                return; // keep the dialog open so the error can be read
+            }
+        };
         let mut status = how.replaced_message(old.as_deref(), &incoming);
         if let Some(old) = &old {
             self.fingerprints.forget(old);
@@ -714,7 +838,7 @@ impl App {
         self.open_tags = None;
         let refreshed = self.gallery.refresh(self.library.db());
         self.report(refreshed);
-        self.next_in_queue(Handled::Replaced);
+        self.next_in_queue(Handled::Replaced(id));
     }
 
     /// Asks whether to delete a file for good after the trash failed.
@@ -1055,13 +1179,16 @@ impl App {
         let Some(mut edit) = self.editing.take() else {
             return;
         };
-        let shown = edit.dialog.show(ctx, &edit.path, true, None, self.env());
+        let shown = edit
+            .dialog
+            .show(ctx, &edit.path, true, None, None, self.env());
         self.editing = Some(edit);
         let Some(edit) = &mut self.editing else {
             return;
         };
         match shown {
-            Outcome::Pending => return,
+            // No strip in this dialog.
+            Outcome::Pending | Outcome::Pick(_) => return,
             Outcome::Save => {
                 let image = edit.image;
                 let tags = edit.dialog.editor.tags().to_vec();
@@ -1091,6 +1218,23 @@ impl App {
         let Some(mut adding) = self.adding.take() else {
             return;
         };
+        // Alt+←/→ move through the queue strip (not while comparing: that
+        // dialog is about the image shown).
+        let shown_dialog = adding.past.as_ref().map_or(&adding.dialog, |p| &p.dialog);
+        if !shown_dialog.comparing() {
+            let (back, forward) = ctx.input_mut(|i| {
+                (
+                    i.consume_key(Modifiers::ALT, Key::ArrowLeft),
+                    i.consume_key(Modifiers::ALT, Key::ArrowRight),
+                )
+            });
+            if back {
+                adding.back(self.library.db());
+            }
+            if forward {
+                adding.forward(self.library.db());
+            }
+        }
         let path = adding.current().to_path_buf();
         let next = adding.queue.upcoming().map(|c| c.path.clone());
         // Decoding is done in the background while the tags are chosen, so
@@ -1100,24 +1244,58 @@ impl App {
             .flatten()
             .collect();
         self.fingerprints.prepare(&upcoming);
-        let shown = adding
-            .dialog
-            .show(ctx, &path, false, next.as_deref(), self.env());
+        let strip = adding.strip();
+
+        if let Some(mut past) = adding.past.take() {
+            let done = adding.queue.done()[past.index].clone();
+            // The image after it in the strip is the likely next one.
+            let after = adding
+                .queue
+                .done()
+                .get(past.index + 1)
+                .map_or(path.as_path(), |d| d.path.as_path())
+                .to_path_buf();
+            let shown = past.dialog.show(
+                ctx,
+                &done.path,
+                true,
+                Some(&after),
+                Some(&strip),
+                self.env(),
+            );
+            let tags = past.dialog.editor.tags().to_vec();
+            let index = past.index;
+            adding.past = Some(past);
+            self.adding = Some(adding);
+            self.revisit_outcome(shown, index, done, &tags);
+            return;
+        }
+
+        let shown =
+            adding
+                .dialog
+                .show(ctx, &path, false, next.as_deref(), Some(&strip), self.env());
         let tags = adding.dialog.editor.tags().to_vec();
         let cancelled = adding.queue.cancelled_summary();
         self.adding = Some(adding);
         let handled = match shown {
             Outcome::Pending => return,
+            Outcome::Pick(item) => {
+                if let Some(adding) = &mut self.adding {
+                    adding.pick(item, self.library.db());
+                }
+                return;
+            }
             Outcome::Save => {
                 let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
                 let prepared = self.fingerprints.take_prepared(&path);
                 let result = self.library.add_prepared(&path, &tags, prepared);
-                if self.report(result).is_none() {
+                let Some(id) = self.report(result) else {
                     return; // keep the dialog open so the error can be read
-                }
+                };
                 let refreshed = self.gallery.refresh(self.library.db());
                 self.report(refreshed);
-                Handled::Added
+                Handled::Added(id)
             }
             Outcome::Skip => Handled::Skipped,
             Outcome::Delete => {
@@ -1135,6 +1313,42 @@ impl App {
             }
         };
         self.next_in_queue(handled);
+    }
+
+    /// Acts on the add dialog's answer while it shows the `index`th image
+    /// added earlier in the queue (`done`).
+    fn revisit_outcome(&mut self, shown: Outcome, index: usize, done: Done, tags: &[String]) {
+        match shown {
+            // Skip and Replace aren't offered for added images.
+            Outcome::Pending | Outcome::Skip | Outcome::Replace(_) => {}
+            Outcome::Pick(item) => {
+                if let Some(adding) = &mut self.adding {
+                    adding.pick(item, self.library.db());
+                }
+            }
+            Outcome::Cancel => {
+                if let Some(adding) = &mut self.adding {
+                    adding.select(None, self.library.db());
+                }
+            }
+            Outcome::Save => {
+                let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+                let result = self.library.set_tags(done.image, &tags);
+                if self.report(result).is_none() {
+                    return; // keep the dialog open so the error can be read
+                }
+                self.open_tags = None;
+                let refreshed = self.gallery.refresh(self.library.db());
+                self.report(refreshed);
+                // On to the next image, to fix several in a row.
+                if let Some(adding) = &mut self.adding {
+                    adding.forward(self.library.db());
+                }
+            }
+            Outcome::Delete => {
+                self.delete(done.path, Removal::Trash, DeleteFrom::AddedEarlier(index));
+            }
+        }
     }
 
     /// Records what happened to the image being added and moves on to the

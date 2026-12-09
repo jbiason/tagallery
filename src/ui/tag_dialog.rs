@@ -16,6 +16,9 @@
 //! allowed, Delete on empty input deletes the image.
 //!
 //! In the similar-images list, 🔍 opens a [`CompareDialog`] on top.
+//!
+//! When adding, a strip of the queue's images runs along the bottom (see
+//! [`queue_strip`]).
 
 use std::path::Path;
 
@@ -24,6 +27,7 @@ use tagallery::db::{Database, ImageId};
 use tagallery::tag_editor::{Suggestion, TagEditor};
 
 use super::compare::{self, CompareDialog};
+use super::queue_strip;
 use super::similar::{Fingerprinter, SimilarSearch};
 use super::thumbnails::ThumbnailCache;
 use super::viewer::Viewer;
@@ -32,6 +36,8 @@ use super::viewer::Viewer;
 const WINDOW_SHARE: f32 = 0.9;
 /// Width of the tag column next to the preview.
 const SIDE_WIDTH: f32 = 360.0;
+/// Space taken by the separator above the queue strip.
+const SEPARATOR_SPACING: f32 = 6.0;
 
 pub enum Outcome {
     /// Still open.
@@ -47,6 +53,8 @@ pub enum Outcome {
     /// Delete this library image and add the image in its place, with its
     /// tags.
     Replace(ImageId),
+    /// This item of the queue strip was clicked.
+    Pick(usize),
 }
 
 /// What the dialog reads from and draws with.
@@ -97,6 +105,9 @@ pub struct TagDialog {
     pub deletable: bool,
     /// Lists similar images already in the library.
     pub similar: Option<SimilarSearch>,
+    /// Revisiting an image added earlier in the queue: Cancel (and Esc)
+    /// only go back to the image being added.
+    pub revisiting: bool,
     /// Comparing the image with one of the similar ones.
     compare: Option<CompareDialog>,
     focus_requested: bool,
@@ -105,6 +116,8 @@ pub struct TagDialog {
     similar_height: f32,
     /// The highlight moved by key this frame (scroll it into view).
     highlight_moved: bool,
+    /// The queue strip was scrolled to this dialog's image.
+    strip_revealed: bool,
 }
 
 impl TagDialog {
@@ -115,22 +128,37 @@ impl TagDialog {
             skippable,
             deletable: false,
             similar: None,
+            revisiting: false,
             compare: None,
             focus_requested: false,
             similar_height: 0.0,
             highlight_moved: false,
+            strip_revealed: false,
         }
+    }
+
+    /// Whether the side-by-side comparison is open on top.
+    pub fn comparing(&self) -> bool {
+        self.compare.is_some()
+    }
+
+    /// Scroll the queue strip to this dialog's image again (when coming
+    /// back to it).
+    pub fn reveal_strip(&mut self) {
+        self.strip_revealed = false;
     }
 
     /// `in_library`: whether `image` is already in the library (its
     /// thumbnail may then be written to disk while previewing).
     /// `next`: the image likely to be shown next, to prefetch.
+    /// `strip`: the queue strip's items, when adding.
     pub fn show(
         &mut self,
         ctx: &egui::Context,
         image: &Path,
         in_library: bool,
         next: Option<&Path>,
+        strip: Option<&[queue_strip::Item]>,
         env: Env,
     ) -> Outcome {
         let Env {
@@ -182,16 +210,23 @@ impl TagDialog {
         let modal = egui::Modal::new(Id::unique("tag-dialog")).show(ctx, |ui| {
             ui.set_width(window.x);
             ui.set_height(window.y);
+            // The strip, with a separator above it, comes off the height.
+            let spacing = ui.spacing().item_spacing.y;
+            let strip_height = match strip {
+                Some(_) => queue_strip::HEIGHT + SEPARATOR_SPACING + 2.0 * spacing,
+                None => 0.0,
+            };
+            let height = (window.y - strip_height).max(100.0);
             ui.horizontal_top(|ui| {
                 let preview_width =
                     (window.x - SIDE_WIDTH - ui.spacing().item_spacing.x).max(100.0);
-                let (rect, _) = ui
-                    .allocate_exact_size(egui::vec2(preview_width, window.y), egui::Sense::hover());
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(preview_width, height), egui::Sense::hover());
                 viewer.paint(ui, rect, image, thumbs, in_library);
 
                 ui.vertical(|ui| {
                     ui.set_width(SIDE_WIDTH);
-                    ui.set_height(window.y);
+                    ui.set_height(height);
                     let similar = Similar {
                         fingerprints: &mut *fingerprints,
                         thumbs: &mut *thumbs,
@@ -202,6 +237,14 @@ impl TagDialog {
                     }
                 });
             });
+            if let Some(items) = strip {
+                ui.add(egui::Separator::default().spacing(SEPARATOR_SPACING));
+                let reveal = !self.strip_revealed;
+                self.strip_revealed = true;
+                if let Some(index) = queue_strip::show(ui, items, thumbs, reveal) {
+                    outcome = Outcome::Pick(index);
+                }
+            }
         });
         if let Some(dialog) = &mut self.compare {
             let print = self.similar.as_ref().and_then(SimilarSearch::print);
@@ -260,11 +303,21 @@ impl TagDialog {
         self.input(ui, db);
 
         ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+            let mut hint = vec!["Ctrl+Enter to save", "Ctrl+C to copy the image"];
             if self.deletable {
-                ui.weak("Ctrl+Enter to save · Ctrl+C to copy the image · Del (with no text typed) to delete it · Esc to cancel");
-            } else {
-                ui.weak("Ctrl+Enter to save · Ctrl+C to copy the image · Esc to cancel");
+                hint.push("Del (with no text typed) to delete it");
             }
+            // Adding a queue: the current image can be skipped, earlier
+            // ones revisited.
+            if self.skippable || self.revisiting {
+                hint.push("Alt+← / Alt+→ to move through the queue");
+            }
+            hint.push(if self.revisiting {
+                "Esc to go back"
+            } else {
+                "Esc to cancel"
+            });
+            ui.weak(hint.join(" · "));
             ui.horizontal(|ui| {
                 let can_save = !self.editor.tags().is_empty();
                 let save = ui.add_enabled(can_save, egui::Button::new("Save"));
@@ -274,16 +327,36 @@ impl TagDialog {
                 if !can_save {
                     save.on_disabled_hover_text("Add at least one tag");
                 }
-                if self.skippable && ui.button("Skip").on_hover_text("Don't add this image").clicked() {
+                if self.skippable
+                    && ui
+                        .button("Skip")
+                        .on_hover_text("Don't add this image")
+                        .clicked()
+                {
                     outcome = Some(Outcome::Skip);
                 }
-                if ui.button("Cancel").clicked() {
+                let cancel = if self.revisiting {
+                    ui.button("Back")
+                        .on_hover_text("Back to the image being added, without saving")
+                } else {
+                    ui.button("Cancel")
+                };
+                if cancel.clicked() {
                     outcome = Some(Outcome::Cancel);
                 }
-                if ui.button("Copy image").on_hover_text("Copy the image to the clipboard (Ctrl+C)").clicked() {
+                if ui
+                    .button("Copy image")
+                    .on_hover_text("Copy the image to the clipboard (Ctrl+C)")
+                    .clicked()
+                {
                     *copy = true;
                 }
-                if self.deletable && ui.button("Delete").on_hover_text("Move the image file to the trash (Del)").clicked() {
+                if self.deletable
+                    && ui
+                        .button("Delete")
+                        .on_hover_text("Move the image file to the trash (Del)")
+                        .clicked()
+                {
                     outcome = Some(Outcome::Delete);
                 }
             });
@@ -301,7 +374,10 @@ impl TagDialog {
             {
                 let free = ui.available_rect_before_wrap();
                 let place = egui::Rect::from_min_max(
-                    egui::pos2(free.left(), (free.bottom() - self.similar_height).max(free.top())),
+                    egui::pos2(
+                        free.left(),
+                        (free.bottom() - self.similar_height).max(free.top()),
+                    ),
                     free.right_bottom(),
                 );
                 let mut child = ui.new_child(
@@ -312,7 +388,10 @@ impl TagDialog {
                 child.set_clip_rect(place.intersect(ui.clip_rect()));
                 let clicked = super::similar::compact_ui(search, &mut child, thumbs, indexing);
                 let height = child.min_rect().height();
-                ui.allocate_exact_size(egui::vec2(free.width(), height.min(free.height())), egui::Sense::hover());
+                ui.allocate_exact_size(
+                    egui::vec2(free.width(), height.min(free.height())),
+                    egui::Sense::hover(),
+                );
                 if (height - self.similar_height).abs() > 0.5 {
                     self.similar_height = height;
                     ui.ctx().request_discard("similar images section resized");
@@ -327,7 +406,9 @@ impl TagDialog {
 
             // The rest of the column, top-down, for the suggestion list.
             ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.suggestions(ui));
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .show(ui, |ui| self.suggestions(ui));
             });
         });
         outcome
