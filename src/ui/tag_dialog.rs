@@ -31,7 +31,7 @@ use super::viewer::Viewer;
 /// Share of the window the dialog covers.
 const WINDOW_SHARE: f32 = 0.9;
 /// Width of the tag column next to the preview.
-const SIDE_WIDTH: f32 = 340.0;
+const SIDE_WIDTH: f32 = 360.0;
 
 pub enum Outcome {
     /// Still open.
@@ -290,21 +290,34 @@ impl TagDialog {
             ui.separator();
 
             // Similar images, just above the buttons. In this bottom-up
-            // layout the space has to be claimed before drawing, so it's
-            // sized by last frame's height.
+            // layout the section's top has to be known before drawing it, so
+            // it's placed by last frame's height. When the height changed
+            // (the section just appeared, or a row grew), that pass is
+            // discarded and redrawn. The section is drawn in a free-standing
+            // child, clipped to its place, so a wrong guess can't spill over
+            // and stretch the dialog; only the measured height is claimed.
             if let Some(search) = &self.similar
                 && super::similar::has_compact_ui(search, indexing)
             {
-                let size = egui::vec2(ui.available_width(), self.similar_height);
-                let section = ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                    super::similar::compact_ui(search, ui, thumbs, indexing)
-                });
-                let height = section.response.rect.height();
+                let free = ui.available_rect_before_wrap();
+                let place = egui::Rect::from_min_max(
+                    egui::pos2(free.left(), (free.bottom() - self.similar_height).max(free.top())),
+                    free.right_bottom(),
+                );
+                let mut child = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(place)
+                        .layout(egui::Layout::top_down(egui::Align::LEFT)),
+                );
+                child.set_clip_rect(place.intersect(ui.clip_rect()));
+                let clicked = super::similar::compact_ui(search, &mut child, thumbs, indexing);
+                let height = child.min_rect().height();
+                ui.allocate_exact_size(egui::vec2(free.width(), height.min(free.height())), egui::Sense::hover());
                 if (height - self.similar_height).abs() > 0.5 {
                     self.similar_height = height;
                     ui.ctx().request_discard("similar images section resized");
                 }
-                if let Some(existing) = section.inner {
+                if let Some(existing) = clicked {
                     self.compare = Some(CompareDialog::new(db, existing, image));
                     // Typing shouldn't reach the tag input behind the comparison.
                     ui.memory_mut(|m| m.surrender_focus(input_id()));
