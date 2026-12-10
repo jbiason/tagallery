@@ -105,6 +105,7 @@ The sidebar on the right has:
 | Enter / Space | Open the highlighted image in full view |
 | Page Up / Page Down | Scroll by a screenful |
 | Tab | Switch between the grid and the sidebar |
+| Esc | Clear the filter |
 | Ctrl+F | Go to the tag search |
 | A | Add images… |
 | D | Add folder… |

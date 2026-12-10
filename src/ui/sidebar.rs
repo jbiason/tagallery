@@ -44,6 +44,9 @@ pub struct Sidebar {
     tabs: usize,
     /// Up/Down presses taken the same way: -1 per Up, +1 per Down.
     steps: i32,
+    /// Esc was pressed in the search box. Seen by `take_keys`: by the time
+    /// the box is drawn, egui has already taken its focus away.
+    search_escaped: bool,
 }
 
 fn search_id() -> Id {
@@ -61,7 +64,8 @@ impl Sidebar {
     /// input before egui uses them to move its own focus around. Only for
     /// while the grid is shown with no dialog open.
     pub fn take_keys(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        let ours = self.spot.is_some() || ctx.memory(|m| m.has_focus(search_id()));
+        let in_search = ctx.memory(|m| m.has_focus(search_id()));
+        let ours = self.spot.is_some() || in_search;
         raw.events.retain(|event| {
             let egui::Event::Key {
                 key,
@@ -74,6 +78,10 @@ impl Sidebar {
             };
             let plain = modifiers.is_none() || (*key == Key::Tab && modifiers.shift_only());
             let step = match key {
+                Key::Escape => {
+                    self.search_escaped |= in_search && *pressed;
+                    return true;
+                }
                 Key::Tab if plain => {
                     self.tabs += usize::from(*pressed);
                     return false;
@@ -231,8 +239,16 @@ impl Sidebar {
             }
             search.request_focus();
         }
-        if search.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+        // Esc clears the search box when typing in it, the filter otherwise
+        // (a highlighted tag took it already, see above).
+        if std::mem::take(&mut self.search_escaped) {
+            ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
             self.query.clear();
+        } else if shortcuts
+            && !gallery.filter().is_empty()
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            action = action.or(Some(Action::Clear));
         }
         ui.add_space(4.0);
 
