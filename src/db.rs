@@ -51,7 +51,7 @@ pub struct TagCount {
     pub count: u64,
 }
 
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 /// The schema as of version 3; [`migrate`] brings it up to date.
 const SCHEMA: &str = "
@@ -463,6 +463,15 @@ fn migrate(conn: &Connection, from: i64, root: Option<&Path>) -> Result<()> {
         conn.execute_batch(
             "ALTER TABLE images DROP COLUMN hash;
              ALTER TABLE images ADD COLUMN hashes BLOB;",
+        )?;
+    }
+    if from < 6 {
+        // Animations' blank frames are no longer hashed (see `similar`):
+        // theirs are computed again, and their thumbnails remade with them
+        // (see `Library::index`).
+        conn.execute_batch(
+            "UPDATE images SET hashes = NULL
+             WHERE lower(path) LIKE '%.gif' OR lower(path) LIKE '%.webp';",
         )?;
     }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -996,6 +1005,34 @@ mod tests {
         }
         let db = Database::open(&file).unwrap();
         assert_eq!(db.images_without_fingerprint().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn migration_recomputes_animations_fingerprints() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("old.db");
+        {
+            let mut db = Database::open(&file).unwrap();
+            let print = Fingerprint {
+                hashes: vec![0],
+                width: 1,
+                height: 1,
+            };
+            for name in ["a.jpg", "b.GIF", "c.webp"] {
+                let id = db.add_image(&dir.path().join(name), &["x"]).unwrap();
+                db.set_fingerprint(id, &print).unwrap();
+            }
+            db.conn.pragma_update(None, "user_version", 5).unwrap();
+        }
+        let db = Database::open(&file).unwrap();
+        let mut names: Vec<_> = db
+            .images_without_fingerprint()
+            .unwrap()
+            .into_iter()
+            .map(|i| i.path.file_name().unwrap().to_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["b.GIF", "c.webp"]);
     }
 
     #[test]

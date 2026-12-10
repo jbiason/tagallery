@@ -19,7 +19,7 @@ use image::DynamicImage;
 use crate::db::{Database, Image, ImageId, Tag, TagId};
 use crate::similar::Fingerprint;
 use crate::tag_change::TagChange;
-use crate::{Error, Result, similar, tagfile, thumbs};
+use crate::{Error, Result, picture, similar, tagfile, thumbs};
 
 /// File extensions recognised as images (lowercase).
 pub const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff"];
@@ -216,8 +216,19 @@ impl Library {
 
     /// Computes the fingerprint (for similarity search) of an image that
     /// doesn't have one yet, e.g. one added by an older version.
+    ///
+    /// Animations get their thumbnail remade too: older versions made it
+    /// from the first frame, which is often black.
     pub fn index(&mut self, image: &Image) -> Result<()> {
-        let print = similar::fingerprint(&image.path)?;
+        let print = if picture::frames(&image.path)?.is_some() {
+            let thumb = thumbs::generate(&image.path)?;
+            if let Err(e) = thumbs::save(&thumb, &image.path) {
+                self.warn(&thumbs::thumbnail_path(&image.path), e);
+            }
+            similar::fingerprint_with_thumbnail(&image.path, &thumb)?
+        } else {
+            similar::fingerprint(&image.path)?
+        };
         self.db.set_fingerprint(image.id, &print)
     }
 

@@ -115,7 +115,9 @@ pub fn size_comparison(this: &Fingerprint, other: &Fingerprint) -> &'static str 
 }
 
 /// One hash per frame for up to [`MAX_HASHES`] frames, evenly spread (empty
-/// for still images).
+/// for still images). Blank frames are left out: every black frame hashes
+/// the same, so any two animations with one (a fade from or to black)
+/// would look identical.
 fn animation_hashes(path: &Path) -> Result<Vec<u64>> {
     let Some(frames) = picture::frames(path)? else {
         return Ok(Vec::new());
@@ -124,8 +126,10 @@ fn animation_hashes(path: &Path) -> Result<Vec<u64>> {
     // a hash is cheap next to that; only the hashes are kept.
     let mut all = Vec::new();
     for frame in frames {
-        let frame = DynamicImage::ImageRgba8(frame?.into_buffer());
-        all.push(hash(&thumbs::shrink(frame)));
+        let frame = thumbs::shrink(DynamicImage::ImageRgba8(frame?.into_buffer()));
+        if !thumbs::is_blank(&frame) {
+            all.push(hash(&frame));
+        }
     }
     if all.len() <= MAX_HASHES {
         return Ok(all);
@@ -268,6 +272,39 @@ mod tests {
         assert_eq!(a.hashes.len(), 3);
         assert_ne!(a.hashes[0], b.hashes[0]);
         assert_eq!(a.distance(&b), 0);
+    }
+
+    #[test]
+    fn animations_sharing_only_a_black_frame_dont_match() {
+        use image::codecs::gif::GifEncoder;
+        use image::{Delay, Frame, Rgba, RgbaImage};
+        let dir = tempfile::tempdir().unwrap();
+        let black = RgbaImage::from_pixel(120, 90, Rgba([0, 0, 0, 255]));
+        let stripes = |n: u32| {
+            RgbaImage::from_fn(120, 90, move |x, y| {
+                let v = if (x / n + y / (n + 3)).is_multiple_of(2) {
+                    30
+                } else {
+                    220
+                };
+                Rgba([v, v, v, 255])
+            })
+        };
+        let write = |name: &str, frames: &[&RgbaImage]| {
+            let path = dir.path().join(name);
+            let mut encoder = GifEncoder::new(std::fs::File::create(&path).unwrap());
+            for &f in frames {
+                let frame = Frame::from_parts(f.clone(), 0, 0, Delay::from_numer_denom_ms(100, 1));
+                encoder.encode_frame(frame).unwrap();
+            }
+            drop(encoder);
+            fingerprint(&path).unwrap()
+        };
+        let (s1, s2, s3, s4) = (stripes(3), stripes(11), stripes(5), stripes(17));
+        let a = write("a.gif", &[&black, &s1, &s2]);
+        let b = write("b.gif", &[&black, &s3, &s4]);
+        assert_eq!(a.hashes.len(), 2, "the black frame isn't hashed");
+        assert!(a.distance(&b) > MAX_DISTANCE);
     }
 
     #[test]
