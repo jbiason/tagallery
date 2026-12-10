@@ -228,7 +228,8 @@ fn rows_ui(
 pub enum Outcome {
     Pending,
     Close,
-    /// Open this image in full view.
+    /// Open this image in full view; if the filter leaves it out, the
+    /// filter is cleared first.
     Open(ImageId),
 }
 
@@ -244,8 +245,9 @@ impl SimilarDialog {
         }
     }
 
-    /// `in_gallery`: whether an image can be opened (it's in the grid as
-    /// filtered now).
+    /// `in_gallery`: whether an image is in the grid as filtered now; any
+    /// can be opened, the others with the filter cleared (see
+    /// [`Outcome::Open`]).
     pub fn show(
         &mut self,
         ctx: &egui::Context,
@@ -292,13 +294,13 @@ impl SimilarDialog {
                         .max_height(max_height)
                         .show(ui, |ui| {
                             if let Some(RowAction::Open(id)) =
-                                rows_ui(ui, found, thumbs, 96.0, width, &in_gallery, false)
+                                rows_ui(ui, found, thumbs, 96.0, width, |_| true, false)
                             {
                                 outcome = Outcome::Open(id);
                             }
                         });
                     if found.rows.iter().any(|r| !in_gallery(r.similar.image.id)) {
-                        ui.weak("Images outside the current filter can't be opened from here.");
+                        ui.weak("Opening an image outside the current filter clears the filter.");
                     }
                 }
             }

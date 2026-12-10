@@ -905,10 +905,16 @@ impl App {
             similar::Outcome::Pending => {}
             similar::Outcome::Close => self.similar = None,
             similar::Outcome::Open(id) => {
-                if let Some(index) = self.gallery.images().iter().position(|i| i.id == id) {
+                self.similar = None;
+                let position = |gallery: &Gallery| gallery.images().iter().position(|i| i.id == id);
+                if position(&self.gallery).is_none() {
+                    let cleared = self.gallery.clear_filter(self.library.db());
+                    self.report(cleared);
+                }
+                // Missing only if it left the library meanwhile.
+                if let Some(index) = position(&self.gallery) {
                     self.gallery.open(index);
                 }
-                self.similar = None;
             }
         }
     }

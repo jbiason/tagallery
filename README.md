@@ -207,7 +207,8 @@ shows a bar with the file name, its dimensions and size, and the keys.
 | Esc | Back to the grid |
 
 S lists the images that look like the one open, with their sizes and
-tags. Click one to open it; S or Esc closes the list.
+tags. Click one to open it (if the filter leaves it out, the filter is
+cleared first); S or Esc closes the list.
 
 When you go back to the grid, the image you were looking at is
 highlighted, so the arrow keys carry on from there.
