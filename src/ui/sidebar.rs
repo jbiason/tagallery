@@ -11,6 +11,8 @@
 //! and the tag list, and Enter removes a filter tag or adds a listed one. A,
 //! D and C trigger the buttons at the bottom while no text field has focus.
 
+use std::path::Path;
+
 use eframe::egui::{self, Id, Key, Modifiers, RichText};
 use tagallery::db::{Tag, TagId};
 use tagallery::gallery::Gallery;
@@ -162,6 +164,7 @@ impl Sidebar {
         &mut self,
         ui: &mut egui::Ui,
         gallery: &Gallery,
+        vault: &Path,
         shortcuts: bool,
     ) -> Option<Action> {
         let mut action = None;
@@ -188,6 +191,13 @@ impl Sidebar {
                 {
                     action = Some(Action::AddVault);
                 }
+                // The open vault, named after its folder.
+                let name = vault.file_name().map_or_else(
+                    || vault.display().to_string(),
+                    |n| n.to_string_lossy().into_owned(),
+                );
+                ui.add(egui::Label::new(RichText::new(name).strong()).truncate())
+                    .on_hover_text(vault.display().to_string());
             });
         });
         ui.horizontal(|ui| {

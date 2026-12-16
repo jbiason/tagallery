@@ -619,7 +619,8 @@ impl App {
             .size_range(160.0..=480.0)
             .show(ui, |ui| {
                 let shortcuts = !self.dialog_open();
-                self.sidebar.show(ui, &self.gallery, shortcuts)
+                self.sidebar
+                    .show(ui, &self.gallery, self.library.root(), shortcuts)
             })
             .inner;
         if let Some(action) = action {
