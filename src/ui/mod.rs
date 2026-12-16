@@ -269,7 +269,7 @@ pub struct App {
     /// whether subfolders are included.
     folder: Option<PathBuf>,
     scan: Option<FolderScan>,
-    /// Directory the file dialog starts in (last one used).
+    /// Directory the "Add images…" dialog starts in (last one used).
     last_dir: Option<PathBuf>,
     /// Tags of the image open in full view (cached per image).
     open_tags: Option<(ImageId, Vec<Tag>)>,
@@ -412,11 +412,14 @@ impl App {
             return; // already choosing, or a scan will open the add dialog
         }
         let (tx, rx) = mpsc::channel();
-        // Images must be in the library folder, so start there.
-        let dir = self
-            .last_dir
-            .clone()
-            .or_else(|| Some(self.library.root().to_path_buf()));
+        // Images must be in the library folder, so start there. Folders
+        // always do; images in the last folder picked from, if any.
+        let root = self.library.root().to_path_buf();
+        let dir = if folder {
+            Some(root)
+        } else {
+            self.last_dir.clone().or(Some(root))
+        };
         let ctx = self.ctx.clone();
         thread::spawn(move || {
             // Portal filters are case-sensitive globs, so `*.jpg` alone would
@@ -469,10 +472,6 @@ impl App {
         let paths = match picked {
             Picked::Files(paths) => paths,
             Picked::Folder(folder) => {
-                self.last_dir = folder
-                    .as_deref()
-                    .and_then(Path::parent)
-                    .map(Path::to_path_buf);
                 self.folder = folder;
                 return;
             }
