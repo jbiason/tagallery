@@ -265,7 +265,8 @@ impl Library {
 
     /// Replaces a library image with another file (e.g. a better copy about
     /// to be added): `existing` is deleted as with [`Library::delete`], and
-    /// `incoming` is added with the tags `existing` had. If `existing`
+    /// `incoming` is added with the tags `existing` had plus `tags` (those
+    /// given to `incoming`, e.g. in the add dialog). If `existing`
     /// can't be removed, nothing changes (with [`Removal::Trash`] the error
     /// is then [`Error::Trash`]). `prepared` is as for
     /// [`Library::add_prepared`].
@@ -273,6 +274,7 @@ impl Library {
         &mut self,
         existing: ImageId,
         incoming: &Path,
+        tags: &[&str],
         how: Removal,
         prepared: Prepared,
     ) -> Result<ImageId> {
@@ -287,14 +289,18 @@ impl Library {
         if incoming == image.path {
             return Err(Error::SameImage(incoming));
         }
-        let tags: Vec<String> = self
+        let kept: Vec<String> = self
             .db
             .tags_of(existing)?
             .into_iter()
             .map(|t| t.name)
             .collect();
         self.delete(&image.path, how)?;
-        let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+        let tags: Vec<&str> = kept
+            .iter()
+            .map(String::as_str)
+            .chain(tags.iter().copied())
+            .collect();
         self.add_prepared(&incoming, &tags, prepared)
     }
 
@@ -523,7 +529,7 @@ mod tests {
     }
 
     #[test]
-    fn replace_swaps_the_file_and_keeps_the_tags() {
+    fn replace_swaps_the_file_and_merges_the_tags() {
         let (_dir, root) = temp_root();
         let old = image_file(&root, "old.png");
         let new = image_file(&root, "new.png");
@@ -532,7 +538,13 @@ mod tests {
         let old_id = lib.add_image(&old, &["cat", "cute"]).unwrap();
 
         let new_id = lib
-            .replace(old_id, &new, Removal::Permanent, Prepared::default())
+            .replace(
+                old_id,
+                &new,
+                &["cute", "new"],
+                Removal::Permanent,
+                Prepared::default(),
+            )
             .unwrap();
         assert!(!old.exists());
         assert!(!tagfile::tag_file_path(&old).exists());
@@ -545,8 +557,8 @@ mod tests {
             .into_iter()
             .map(|t| t.name)
             .collect();
-        assert_eq!(names, ["cat", "cute"]);
-        assert_eq!(tag_file(&new), "cat\ncute\n");
+        assert_eq!(names, ["cat", "cute", "new"]);
+        assert_eq!(tag_file(&new), "cat\ncute\nnew\n");
         assert!(thumbs::thumbnail_path(&new).is_file());
         assert!(lib.db().fingerprint(new_id).unwrap().is_some());
         assert!(lib.take_warnings().is_empty());
@@ -556,13 +568,14 @@ mod tests {
             lib.replace(
                 new_id,
                 &root.join("gone.png"),
+                &[],
                 Removal::Permanent,
                 Prepared::default()
             ),
             Err(Error::NotAFile(_))
         ));
         assert!(matches!(
-            lib.replace(new_id, &new, Removal::Permanent, Prepared::default()),
+            lib.replace(new_id, &new, &[], Removal::Permanent, Prepared::default()),
             Err(Error::SameImage(_))
         ));
         assert!(new.exists() && lib.db().image(new_id).unwrap().is_some());
@@ -571,6 +584,7 @@ mod tests {
             lib.replace(
                 ImageId(9999),
                 &other,
+                &[],
                 Removal::Permanent,
                 Prepared::default()
             ),

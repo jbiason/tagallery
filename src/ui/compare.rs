@@ -150,7 +150,7 @@ impl CompareDialog {
                 });
                 centred(ui, right_half, &mut |ui| {
                     let replace = ui.add(egui::Button::new("Replace with incoming").shortcut_text("R")).on_hover_text(
-                        "Move the library's image to the trash, and add this one with the library image's tags",
+                        "Move the library's image to the trash, and add this one with both images' tags",
                     );
                     if replace.clicked() {
                         outcome = Outcome::Replace(self.existing.image.id);

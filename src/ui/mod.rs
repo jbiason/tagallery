@@ -802,6 +802,8 @@ impl App {
     fn replace(&mut self, existing: ImageId, how: Removal) {
         let Some(adding) = &self.adding else { return };
         let incoming = adding.current().to_path_buf();
+        let tags = adding.dialog.editor.tags().to_vec();
+        let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
         let old = self
             .library
             .db()
@@ -810,7 +812,9 @@ impl App {
             .flatten()
             .map(|i| i.path);
         let prepared = self.fingerprints.take_prepared(&incoming);
-        let result = self.library.replace(existing, &incoming, how, prepared);
+        let result = self
+            .library
+            .replace(existing, &incoming, &tags, how, prepared);
         if let Err(tagallery::Error::Trash { path, reason }) = result {
             self.confirm_delete = Some(PendingDelete {
                 path,
