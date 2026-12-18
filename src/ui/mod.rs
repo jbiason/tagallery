@@ -232,6 +232,10 @@ enum TagClick {
 /// Background of the full view's info bar and tags: black, about two
 /// thirds opaque.
 const OVERLAY_FILL: egui::Color32 = egui::Color32::from_black_alpha(170);
+/// Share of the window's width the filter sidebar takes.
+const SIDEBAR_SHARE: f32 = 0.2;
+/// The sidebar's width in small windows.
+const SIDEBAR_MIN_WIDTH: f32 = 200.0;
 /// Seconds the full-view info bar stays visible after the mouse moves.
 const OVERLAY_SECONDS: f32 = 2.0;
 /// Height of the full view's bottom info bar, at egui's default text size
@@ -640,10 +644,12 @@ impl App {
             // Free full-size previews left over from the tag dialogs.
             self.viewer.clear();
         }
+        // A fixed share of the window: a resizable panel grows with its
+        // content, so it crept wider as the tags loaded.
+        let width = (ui.ctx().content_rect().width() * SIDEBAR_SHARE).max(SIDEBAR_MIN_WIDTH);
         let action = egui::Panel::right("filter")
-            .resizable(true)
-            .default_size(240.0)
-            .size_range(160.0..=480.0)
+            .resizable(false)
+            .exact_size(width)
             .show(ui, |ui| {
                 let shortcuts = !self.dialog_open();
                 self.sidebar.show(
