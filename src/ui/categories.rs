@@ -31,7 +31,7 @@ const PALETTE: [Rgb; 10] = [
 ];
 
 /// Width of the categories column.
-const LEFT_WIDTH: f32 = 300.0;
+const LEFT_WIDTH: f32 = 360.0;
 /// Width of the category dropdowns in the tag list.
 const COMBO_WIDTH: f32 = 140.0;
 
