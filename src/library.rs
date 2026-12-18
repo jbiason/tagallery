@@ -393,12 +393,23 @@ impl Library {
         Ok(tag)
     }
 
+    /// Deletes a tag: takes it off its images (which stay) and updates
+    /// their `.tag` files.
+    pub fn delete_tag(&mut self, tag: TagId) -> Result<()> {
+        let affected = self.db.images_with_tags(&[tag])?;
+        let result = self.db.delete_tag(tag);
+        self.categorized(result)?;
+        affected.iter().for_each(|i| self.sync_tag_file(i));
+        Ok(())
+    }
+
     /// Renames or merges a tag (see [`crate::tag_change::plan`]), updating
     /// the `.tag` files of the images involved.
     pub fn change_tag(&mut self, change: &TagChange) -> Result<()> {
         match change {
             TagChange::Rename { tag, new_name } => self.rename_tag(*tag, new_name),
             TagChange::Merge { from, into } => self.move_tag(*from, into).map(|_| ()),
+            TagChange::Delete { tag, .. } => self.delete_tag(*tag),
         }
     }
 

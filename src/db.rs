@@ -452,6 +452,20 @@ impl Database {
         Ok(())
     }
 
+    /// Deletes a tag: it's taken off every image (the images stay), and
+    /// its category is forgotten.
+    pub fn delete_tag(&mut self, tag: TagId) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "DELETE FROM tag_categories
+             WHERE tag = (SELECT name FROM tags WHERE id = ?1)",
+            [tag.0],
+        )?;
+        tx.execute("DELETE FROM tags WHERE id = ?1", [tag.0])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Moves every image from tag `from` to the tag named `to` (created if
     /// needed), then deletes `from`. Returns the target tag. The target
     /// keeps its category (or lack of one); `from`'s is forgotten.
@@ -1379,6 +1393,19 @@ mod tests {
                 ("camera".into(), source),
                 ("phone".into(), source)
             ]
+        );
+    }
+
+    #[test]
+    fn deleting_a_tag_keeps_the_images() {
+        let mut db = db();
+        let cute = tag(&db, "cute");
+        db.delete_tag(cute).unwrap();
+        assert!(db.tag_by_name("cute").unwrap().is_none());
+        assert_eq!(db.images_with_tags(&[]).unwrap().len(), 4);
+        assert_eq!(
+            tag_names(&db.tags_of(ImageId(1)).unwrap()),
+            ["cat", "indoor"]
         );
     }
 

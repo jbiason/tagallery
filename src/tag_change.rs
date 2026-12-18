@@ -4,7 +4,8 @@
 
 //! Changing a tag: a new name renames it; the name of another tag moves the
 //! tag's images there and deletes it ([`plan`] decides which, and explains
-//! it; [`crate::library::Library::change_tag`] does it).
+//! it; [`crate::library::Library::change_tag`] does it). A tag can also be
+//! deleted, which takes it off its images.
 
 use crate::db::{TagCount, TagId};
 
@@ -15,6 +16,8 @@ pub enum TagChange {
     /// Move `from`'s images to the existing tag named `into`, and delete
     /// `from`.
     Merge { from: TagId, into: String },
+    /// Take `tag` (named `name`) off its images, and delete it.
+    Delete { tag: TagId, name: String },
 }
 
 impl TagChange {
@@ -23,6 +26,7 @@ impl TagChange {
         match self {
             TagChange::Rename { new_name, .. } => format!("Renamed tag to “{new_name}”."),
             TagChange::Merge { into, .. } => format!("Changed tag to the existing “{into}”."),
+            TagChange::Delete { name, .. } => format!("Deleted tag “{name}”."),
         }
     }
 }

@@ -43,6 +43,8 @@ pub struct ToolDialog {
     /// Put the cursor back in the text field on the next frame (after a
     /// failed rename or move).
     refocus: bool,
+    /// "Delete tag…" was clicked for this tag: asking to confirm.
+    confirm_delete: Option<TagId>,
 }
 
 impl ToolDialog {
@@ -69,6 +71,7 @@ impl ToolDialog {
             shown: false,
             target_highlight: None,
             refocus: false,
+            confirm_delete: None,
         })
     }
 
@@ -132,18 +135,51 @@ impl ToolDialog {
             self.target_suggestions(ui);
 
             ui.separator();
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(verdict.is_ok(), egui::Button::new("Change"))
-                    .clicked()
-                    && let Ok(plan) = &verdict
-                {
-                    outcome = Outcome::Change(plan.change.clone());
-                }
-                if ui.button("Cancel").clicked() {
-                    outcome = Outcome::Cancel;
-                }
-            });
+            let selected = self
+                .selected_tag()
+                .map(|t| (t.tag.id, t.tag.name.clone(), t.count));
+            let confirming = selected
+                .as_ref()
+                .filter(|(id, ..)| self.confirm_delete == Some(*id));
+            if let Some((id, name, count)) = confirming {
+                let images = format!("{count} image{}", if *count == 1 { "" } else { "s" });
+                ui.label(format!(
+                    "Remove “{name}” from its {images}? The images stay; only the tag goes."
+                ));
+                ui.horizontal(|ui| {
+                    let delete = RichText::new("Delete tag").color(ui.visuals().error_fg_color);
+                    if ui.button(delete).clicked() {
+                        outcome = Outcome::Change(TagChange::Delete {
+                            tag: *id,
+                            name: name.clone(),
+                        });
+                    }
+                    if ui.button("Keep it").clicked() {
+                        self.confirm_delete = None;
+                    }
+                });
+            } else {
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(verdict.is_ok(), egui::Button::new("Change"))
+                        .clicked()
+                        && let Ok(plan) = &verdict
+                    {
+                        outcome = Outcome::Change(plan.change.clone());
+                    }
+                    if ui.button("Cancel").clicked() {
+                        outcome = Outcome::Cancel;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let delete = ui
+                            .add_enabled(selected.is_some(), egui::Button::new("Delete tag…"))
+                            .on_hover_text("Take this tag off all its images (they stay)");
+                        if delete.clicked() {
+                            self.confirm_delete = selected.as_ref().map(|(id, ..)| *id);
+                        }
+                    });
+                });
+            }
         });
         if modal.should_close() && matches!(outcome, Outcome::Pending) {
             outcome = Outcome::Cancel;
