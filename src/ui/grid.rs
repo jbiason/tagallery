@@ -46,11 +46,18 @@ pub fn show(
     view: &View,
     thumbs: &mut ThumbnailCache,
 ) -> Output {
-    let width = ui.available_width();
-    let columns = (((width + GAP) / (MIN_CELL + GAP)).floor() as usize).max(1);
-    let cell = ((width - GAP * (columns - 1) as f32) / columns as f32).floor();
-    let rows = images.len().div_ceil(columns);
     let viewport = ui.available_height();
+    let layout = |width: f32| {
+        let columns = (((width + GAP) / (MIN_CELL + GAP)).floor() as usize).max(1);
+        let cell = ((width - GAP * (columns - 1) as f32) / columns as f32).floor();
+        (columns, cell, images.len().div_ceil(columns))
+    };
+    let (mut columns, mut cell, mut rows) = layout(ui.available_width());
+    if rows as f32 * (cell + GAP) > viewport {
+        // It scrolls: the scroll bar takes its own space at the side.
+        let bar = ui.spacing().scroll.allocated_width();
+        (columns, cell, rows) = layout(ui.available_width() - bar);
+    }
     let row_height = cell + GAP;
     let mut open = None;
     let mut highlight = view.highlight.filter(|&i| i < images.len());

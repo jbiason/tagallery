@@ -37,6 +37,16 @@ impl Root {
     ) -> anyhow::Result<Self> {
         let ctx = cc.egui_ctx.clone();
         fonts::install_system_fonts(&ctx);
+        // Solid scroll bars take their own space next to the content,
+        // instead of floating over its right edge (counts at the end of
+        // rows, say), a couple of pixels away from it. For every scroll
+        // area, egui's own (dropdowns) included.
+        ctx.all_styles_mut(|style| {
+            style.spacing.scroll = egui::style::ScrollStyle {
+                bar_inner_margin: 2.0,
+                ..egui::style::ScrollStyle::solid()
+            };
+        });
         let mut root = Self {
             ctx,
             vaults,

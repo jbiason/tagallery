@@ -218,7 +218,13 @@ impl TagDialog {
             // The strip, with a separator above it, comes off the height.
             let spacing = ui.spacing().item_spacing.y;
             let strip_height = match strip {
-                Some(_) => queue_strip::HEIGHT + SEPARATOR_SPACING + 2.0 * spacing,
+                // Its scroll bar, when there are many images, goes below it.
+                Some(_) => {
+                    queue_strip::HEIGHT
+                        + ui.spacing().scroll.allocated_width()
+                        + SEPARATOR_SPACING
+                        + 2.0 * spacing
+                }
                 None => 0.0,
             };
             let height = (window.y - strip_height).max(100.0);

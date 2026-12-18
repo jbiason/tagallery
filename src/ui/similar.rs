@@ -77,7 +77,6 @@ pub fn compact_ui(
     if indexing {
         ui.weak("Still indexing the library; there may be more.");
     }
-    let width = ui.available_width();
     let action = egui::ScrollArea::vertical()
         .id_salt("similar-compact")
         .max_height(COMPACT_LIST_HEIGHT)
@@ -85,6 +84,8 @@ pub fn compact_ui(
         // from this section's height (see `TagDialog::side`).
         .min_scrolled_height(COMPACT_LIST_HEIGHT)
         .show(ui, |ui| {
+            // Measured inside, so it leaves out the scroll bar.
+            let width = ui.available_width();
             rows_ui(ui, found, thumbs, 48.0, width, |_| false, true)
         })
         .inner;
@@ -289,10 +290,11 @@ impl SimilarDialog {
                     ui.weak("No similar images in the library.");
                 }
                 State::Ready(found) => {
-                    let width = ui.available_width();
                     egui::ScrollArea::vertical()
                         .max_height(max_height)
                         .show(ui, |ui| {
+                            // Measured inside, so it leaves out the scroll bar.
+                            let width = ui.available_width();
                             if let Some(RowAction::Open(id)) =
                                 rows_ui(ui, found, thumbs, 96.0, width, |_| true, false)
                             {

@@ -303,12 +303,6 @@ impl Sidebar {
             "Related tags"
         };
         ui.label(RichText::new(heading).strong());
-        // A solid scroll bar takes its own space instead of floating over the
-        // counts at the end of each row, a couple of pixels away from them.
-        ui.spacing_mut().scroll = egui::style::ScrollStyle {
-            bar_inner_margin: 2.0,
-            ..egui::style::ScrollStyle::solid()
-        };
         egui::ScrollArea::vertical()
             .auto_shrink(false)
             .show(ui, |ui| {
