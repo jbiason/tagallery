@@ -90,6 +90,8 @@ pub struct Database {
     /// file's folder, symlinks resolved). `None` for in-memory databases,
     /// which store paths as given.
     root: Option<PathBuf>,
+    /// Left by the upgrade to schema 7, see [`Database::take_split_tags`].
+    split_tags: (Vec<ImageId>, Vec<String>),
 }
 
 impl Database {
@@ -122,22 +124,28 @@ impl Database {
         conn.pragma_update(None, "foreign_keys", true)?;
         conn.busy_timeout(std::time::Duration::from_secs(10))?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        match version {
+        let split_tags = match version {
             0 => {
                 let tx = conn.unchecked_transaction()?;
                 tx.execute_batch(SCHEMA)?;
-                migrate(&tx, 3, root.as_deref())?;
+                let split = migrate(&tx, 3, root.as_deref())?;
                 tx.commit()?;
+                split
             }
             1..SCHEMA_VERSION => {
                 let tx = conn.unchecked_transaction()?;
-                migrate(&tx, version, root.as_deref())?;
+                let split = migrate(&tx, version, root.as_deref())?;
                 tx.commit()?;
+                split
             }
-            SCHEMA_VERSION => {}
+            SCHEMA_VERSION => Default::default(),
             v => return Err(Error::UnsupportedSchema(v)),
-        }
-        Ok(Self { conn, root })
+        };
+        Ok(Self {
+            conn,
+            root,
+            split_tags,
+        })
     }
 
     /// How `path` (absolute) is stored: relative to the root when inside it.
@@ -541,6 +549,19 @@ impl Database {
             .collect::<rusqlite::Result<_>>()?)
     }
 
+    /// What the last upgrade did to tags named like `category: tag` (see
+    /// [`split_category_tags`]): the images whose tags changed, and the
+    /// names that couldn't be split. Empty after the first call, and when
+    /// no upgrade happened.
+    pub fn take_split_tags(&mut self) -> Result<(Vec<Image>, Vec<String>)> {
+        let (ids, skipped) = std::mem::take(&mut self.split_tags);
+        let images = ids
+            .into_iter()
+            .filter_map(|id| self.image(id).transpose())
+            .collect::<Result<_>>()?;
+        Ok((images, skipped))
+    }
+
     /// Puts the tags named `tags` in `category`, or in none.
     pub fn set_tag_category(&mut self, tags: &[&str], category: Option<CategoryId>) -> Result<()> {
         let tx = self.conn.transaction()?;
@@ -613,8 +634,14 @@ fn backup(conn: &Connection, path: &Path, version: i64) -> Result<()> {
 }
 
 /// Upgrades a database at schema `from` to [`SCHEMA_VERSION`], inside the
-/// caller's transaction.
-fn migrate(conn: &Connection, from: i64, root: Option<&Path>) -> Result<()> {
+/// caller's transaction. Returns what [`split_category_tags`] did, if it
+/// ran.
+fn migrate(
+    conn: &Connection,
+    from: i64,
+    root: Option<&Path>,
+) -> Result<(Vec<ImageId>, Vec<String>)> {
+    let mut split = Default::default();
     if from < 2 {
         lowercase_tags(conn)?;
     }
@@ -662,9 +689,61 @@ fn migrate(conn: &Connection, from: i64, root: Option<&Path>) -> Result<()> {
              ) WITHOUT ROWID;
              CREATE INDEX IF NOT EXISTS tag_categories_by_category ON tag_categories(category_id);",
         )?;
+        split = split_category_tags(conn)?;
     }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-    Ok(())
+    Ok(split)
+}
+
+/// Schema 7: tags named like `category: tag` (from before categories, when
+/// `:` was allowed in names) become the tag in that category, creating the
+/// category if needed and merging into an existing tag of that name.
+/// Returns the images whose tags changed, and the names that couldn't be
+/// split (say, `a:b:c`), which are left alone.
+fn split_category_tags(conn: &Connection) -> Result<(Vec<ImageId>, Vec<String>)> {
+    let old: Vec<Tag> = conn
+        .prepare("SELECT id, name FROM tags WHERE instr(name, ':') > 0 ORDER BY name")?
+        .query_map([], row_to_tag)?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut images = Vec::new();
+    let mut skipped = Vec::new();
+    for tag in old {
+        let Ok((category, name)) = categories::split(&tag.name) else {
+            skipped.push(tag.name);
+            continue;
+        };
+        let mut stmt = conn.prepare("SELECT image_id FROM image_tags WHERE tag_id = ?1")?;
+        let ids = stmt
+            .query_map([tag.id.0], |r| r.get(0).map(ImageId))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        images.extend(ids);
+        let existing: Option<i64> = conn
+            .query_row("SELECT id FROM tags WHERE name = ?1", [&name], |r| r.get(0))
+            .optional()?;
+        match existing {
+            Some(target) => {
+                conn.execute(
+                    "INSERT OR IGNORE INTO image_tags (image_id, tag_id)
+                     SELECT image_id, ?2 FROM image_tags WHERE tag_id = ?1",
+                    params![tag.id.0, target],
+                )?;
+                conn.execute("DELETE FROM tags WHERE id = ?1", [tag.id.0])?;
+            }
+            None => {
+                conn.execute(
+                    "UPDATE tags SET name = ?2 WHERE id = ?1",
+                    params![tag.id.0, name],
+                )?;
+            }
+        }
+        if let Some(category) = category {
+            let id = ensure_category(conn, &category)?;
+            assign_category(conn, &name, Some(id))?;
+        }
+    }
+    images.sort_unstable();
+    images.dedup();
+    Ok((images, skipped))
 }
 
 /// Subquery yielding `image_id`s that carry all `n` tags. Expects `n` tag-id
@@ -1241,6 +1320,60 @@ mod tests {
         }
         let db = Database::open(&file).unwrap();
         assert_eq!(db.images_without_fingerprint().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn upgrade_splits_old_category_style_tags() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tagallery.db");
+        {
+            let mut db = Database::open(&file).unwrap();
+            for name in ["a.jpg", "b.jpg", "c.jpg"] {
+                let tags: &[&str] = if name == "b.jpg" { &["camera"] } else { &["x"] };
+                db.add_image(&dir.path().join(name), tags).unwrap();
+            }
+            // Written straight in: such names can't be made any more.
+            for (name, image) in [("source: phone", 1), ("source:camera", 1), ("a:b:c", 3)] {
+                db.conn
+                    .execute("INSERT INTO tags (name) VALUES (?1)", [name])
+                    .unwrap();
+                db.conn
+                    .execute(
+                        "INSERT INTO image_tags (image_id, tag_id)
+                         VALUES (?1, last_insert_rowid())",
+                        [image],
+                    )
+                    .unwrap();
+            }
+            // Up to date: left alone.
+            assert_eq!(db.take_split_tags().unwrap().0, []);
+            assert!(db.tag_by_name("source: phone").unwrap().is_some());
+            db.conn.pragma_update(None, "user_version", 6).unwrap();
+        }
+        let mut db = Database::open(&file).unwrap();
+        let (images, skipped) = db.take_split_tags().unwrap();
+        assert_eq!(names(&images), ["a"]);
+        assert_eq!(skipped, ["a:b:c"]);
+        assert_eq!(db.take_split_tags().unwrap(), (vec![], vec![]));
+        assert_eq!(
+            tag_names(&db.tags_of(ImageId(1)).unwrap()),
+            ["camera", "phone", "x"]
+        );
+        assert_eq!(
+            names(&db.images_with_tags(&[tag(&db, "camera")]).unwrap()),
+            ["a", "b"]
+        );
+        let source = db.categories().unwrap();
+        assert_eq!(source.len(), 1);
+        let mut assigned = db.tag_categories().unwrap();
+        assigned.sort();
+        assert_eq!(
+            assigned,
+            [
+                ("camera".into(), source[0].id),
+                ("phone".into(), source[0].id)
+            ]
+        );
     }
 
     #[test]

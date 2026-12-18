@@ -134,15 +134,25 @@ pub struct Library {
 
 impl Library {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let db = Database::open(path)?;
+        let mut db = Database::open(path)?;
         let root = db.root().expect("file databases have a root").to_path_buf();
+        // Tags the upgrade split into category and tag, if it just ran.
+        let (changed, skipped) = db.take_split_tags()?;
         let categories = Categories::load(&db)?;
-        Ok(Self {
+        let mut library = Self {
             db,
             root,
             warnings: Vec::new(),
             categories,
-        })
+        };
+        changed.iter().for_each(|i| library.sync_tag_file(i));
+        if !skipped.is_empty() {
+            library.warnings.push(format!(
+                "these tags have more than one “:”, so they couldn't be split into category and tag: {}",
+                skipped.join(", ")
+            ));
+        }
+        Ok(library)
     }
 
     /// The categories, and which tags are in them (see [`crate::categories`]).
