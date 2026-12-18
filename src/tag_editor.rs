@@ -10,15 +10,35 @@
 //! typed. If the typed text isn't exactly an existing tag, a "create" entry
 //! comes first, so new tags are possible but never created by accident: the
 //! best existing match is highlighted, and ↑ reaches the create entry.
+//!
+//! Typing `category:tag` (or `category: tag`) matches on the tag part, and
+//! whichever tag is then picked is put in that category when saved (see
+//! [`crate::categories`]): such tags are kept as `category:tag`.
 
 use crate::Result;
-use crate::db::{Database, TagCount, normalize_tag};
+use crate::categories;
+use crate::db::{Database, TagCount};
+
+/// `text` without any `category:` in front.
+fn tag_part(text: &str) -> &str {
+    text.split_once(':').map_or(text, |(_, tag)| tag)
+}
+
+/// The `category` in a typed `category:tag`, normalized; `None` if there's
+/// none or it's blank.
+fn category_part(text: &str) -> Option<String> {
+    let (category, _) = text.split_once(':')?;
+    let category = category.trim().to_lowercase();
+    (!category.is_empty()).then_some(category)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Suggestion {
     /// An existing tag and how many images carry it.
     Existing { name: String, count: u64 },
-    /// Create a new tag with exactly the typed text.
+    /// Create a new tag with exactly the typed text (as `category:tag` if
+    /// a category was typed). Also offered to move an already chosen tag to
+    /// the typed category.
     Create(String),
 }
 
@@ -32,9 +52,10 @@ impl Suggestion {
 
 /// Indices of the tags whose name contains `query` (case-insensitive):
 /// names starting with it first, then the others, each group in the given
-/// order. An empty query matches everything.
+/// order. An empty query matches everything. A `category:` typed in front
+/// is ignored.
 pub fn matching(tags: &[TagCount], query: &str) -> Vec<usize> {
-    let query = query.trim().to_lowercase();
+    let query = tag_part(query).trim().to_lowercase();
     let names: Vec<String> = tags.iter().map(|t| t.tag.name.to_lowercase()).collect();
     let prefix = (0..tags.len()).filter(|&n| names[n].starts_with(&query));
     let inside =
@@ -50,6 +71,8 @@ pub struct TagEditor {
     highlighted: Option<usize>,
     /// Input the current suggestions were computed for.
     queried: Option<String>,
+    /// The category typed in that input (`category:tag`), if any.
+    category: Option<String>,
     /// Every tag in the library, most used first (loaded once).
     all: Option<Vec<TagCount>>,
 }
@@ -63,7 +86,8 @@ impl TagEditor {
         editor
     }
 
-    /// The chosen tags, in the order they were added.
+    /// The chosen tags, in the order they were added; `category:tag` for
+    /// those to be put in a category.
     pub fn tags(&self) -> &[String] {
         &self.tags
     }
@@ -108,13 +132,20 @@ impl TagEditor {
             self.all = Some(all);
         }
         let all = self.all.as_deref().unwrap_or_default();
-        let typed_lower = typed.to_lowercase();
-        let exact = all.iter().any(|t| t.tag.name.to_lowercase() == typed_lower);
+        let category = category_part(&typed);
+        let tag = tag_part(&typed).trim().to_lowercase();
+        let exact = all.iter().any(|t| t.tag.name.to_lowercase() == tag);
+        let chosen = self.contains(&tag);
 
         self.suggestions.clear();
-        if !typed.is_empty() && !exact && !self.contains(&typed) {
-            self.suggestions.push(Suggestion::Create(typed_lower));
+        // A blank tag or a second ":" can't be created.
+        if categories::split(&typed).is_ok()
+            && ((!exact && !chosen) || (category.is_some() && chosen))
+        {
+            let entry = categories::join(category.as_deref(), &tag);
+            self.suggestions.push(Suggestion::Create(entry));
         }
+        self.category = category;
         let first_existing = self.suggestions.len();
         for index in matching(all, &typed) {
             let tc = &all[index];
@@ -159,8 +190,12 @@ impl TagEditor {
 
     /// Adds suggestion `index` (e.g. clicked) and clears the input.
     pub fn accept(&mut self, index: usize) -> bool {
-        let Some(name) = self.suggestions.get(index).map(|s| s.name().to_owned()) else {
-            return false;
+        let name = match self.suggestions.get(index) {
+            Some(Suggestion::Existing { name, .. }) => {
+                categories::join(self.category.as_deref(), name)
+            }
+            Some(Suggestion::Create(entry)) => entry.clone(),
+            None => return false,
         };
         self.clear_input();
         self.add(&name)
@@ -171,19 +206,23 @@ impl TagEditor {
         if let Some(Suggestion::Existing { name, .. }) =
             self.highlighted().map(|i| &self.suggestions[i])
         {
-            self.input = name.clone();
+            self.input = categories::label(self.category.as_deref(), name);
         }
     }
 
-    /// Adds a tag, lowercased, unless it's blank or already present.
-    pub fn add(&mut self, name: &str) -> bool {
-        let Ok(name) = normalize_tag(name) else {
+    /// Adds a tag (or `category:tag`), lowercased, unless it's blank or
+    /// already present. A tag already present with a category given takes
+    /// that category instead.
+    pub fn add(&mut self, entry: &str) -> bool {
+        let Ok((category, tag)) = categories::split(entry) else {
             return false;
         };
-        if self.contains(&name) {
-            return false;
+        let entry = categories::join(category.as_deref(), &tag);
+        match self.tags.iter().position(|t| tag_part(t) == tag) {
+            Some(i) if category.is_some() && self.tags[i] != entry => self.tags[i] = entry,
+            Some(_) => return false,
+            None => self.tags.push(entry),
         }
-        self.tags.push(name);
         self.queried = None; // suggestions must exclude it now
         true
     }
@@ -207,9 +246,10 @@ impl TagEditor {
         self.queried = None;
     }
 
+    /// Whether the tag named `name` (no category) is chosen.
     fn contains(&self, name: &str) -> bool {
         let name = name.to_lowercase();
-        self.tags.iter().any(|t| t.to_lowercase() == name)
+        self.tags.iter().any(|t| tag_part(t) == name)
     }
 }
 
@@ -345,6 +385,32 @@ mod tests {
         e.complete();
         assert_eq!(e.input(), "cute");
         assert!(e.tags().is_empty());
+    }
+
+    #[test]
+    fn typed_category_matches_on_the_tag_and_is_kept() {
+        let db = db();
+        let mut e = TagEditor::default();
+        typed(&mut e, &db, "Pets: ca");
+        assert_eq!(names(&e), ["+pets:ca", "cat", "car"]);
+        e.complete();
+        assert_eq!(e.input(), "pets: cat");
+        typed(&mut e, &db, "pets:ca");
+        assert!(e.commit());
+        assert_eq!(e.tags(), ["pets:cat"]);
+
+        // An existing name with a category typed: no create entry.
+        typed(&mut e, &db, "x: cute");
+        assert_eq!(names(&e), ["cute"]);
+        // A chosen tag can be moved to another category.
+        typed(&mut e, &db, "animals:cat");
+        assert_eq!(names(&e), ["+animals:cat"]);
+        assert!(e.commit());
+        assert_eq!(e.tags(), ["animals:cat"]);
+        // But not uncategorized by typing it bare.
+        assert!(!e.add("cat"));
+        typed(&mut e, &db, "a:b:c");
+        assert!(names(&e).is_empty());
     }
 
     #[test]

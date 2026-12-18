@@ -44,6 +44,12 @@ pub fn plan(tags: &[TagCount], tag: Option<TagId>, name: &str) -> Result<Plan, S
     if name.is_empty() {
         return Err("Enter a name.".into());
     }
+    if name.contains(':') {
+        return Err(
+            "Tag names can't contain “:”. Use the Categories window to put a tag in a category."
+                .into(),
+        );
+    }
     let images = |n: u64| format!("{n} image{}", if n == 1 { "" } else { "s" });
     // Tag names are compared without case, like the database does.
     let existing = tags.iter().find(|t| t.tag.name.eq_ignore_ascii_case(name));

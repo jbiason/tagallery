@@ -10,6 +10,7 @@
 
 pub mod add_queue;
 pub mod background;
+pub mod categories;
 pub mod db;
 pub mod gallery;
 pub mod library;
@@ -39,6 +40,12 @@ pub enum Error {
     TagExists(String),
     #[error("tag names cannot be empty")]
     EmptyTag,
+    #[error("a category named {0:?} already exists")]
+    CategoryExists(String),
+    #[error("category names cannot be empty")]
+    EmptyCategory,
+    #[error("{0:?}: names cannot contain “:” (it separates a category from a tag)")]
+    ColonInName(String),
     #[error("not a file: {0:?}")]
     NotAFile(PathBuf),
     #[error("path is not valid UTF-8: {0:?}")]

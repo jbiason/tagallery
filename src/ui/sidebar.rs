@@ -9,11 +9,12 @@
 //! is typed; Esc clears the search. Tab moves between the grid and the
 //! sidebar; there, Up and Down go through the filter tags, the search box
 //! and the tag list, and Enter removes a filter tag or adds a listed one. A,
-//! D and C trigger the buttons at the bottom while no text field has focus.
+//! D, C and G trigger the buttons at the bottom while no text field has focus.
 
 use std::path::Path;
 
 use eframe::egui::{self, Id, Key, Modifiers, RichText};
+use tagallery::categories::Categories;
 use tagallery::db::{Tag, TagId};
 use tagallery::gallery::Gallery;
 
@@ -26,6 +27,8 @@ pub enum Action {
     AddImages,
     AddFolder,
     AddVault,
+    /// Open the categories window.
+    Categories,
 }
 
 /// An item in the sidebar's lists that has the keyboard. The search box
@@ -164,6 +167,7 @@ impl Sidebar {
         &mut self,
         ui: &mut egui::Ui,
         gallery: &Gallery,
+        categories: &Categories,
         vault: &Path,
         shortcuts: bool,
     ) -> Option<Action> {
@@ -215,7 +219,10 @@ impl Sidebar {
                 ui.weak("Showing all images.");
             }
             for (index, tag) in gallery.filter().iter().enumerate() {
-                let mut chip = egui::Button::new(format!("{}  ✕", tag.name)).selected(true);
+                let shown = categories.show_tag(&tag.name);
+                let label = RichText::new(format!("{}  ✕", shown.label));
+                let label = super::tag_look::with_color(label, shown.color);
+                let mut chip = egui::Button::new(label).selected(true);
                 if self.spot == Some(Spot::Chip(index)) {
                     chip = chip.stroke(egui::Stroke::new(2.0, ui.visuals().strong_text_color()));
                 }
@@ -282,6 +289,11 @@ impl Sidebar {
             if change.clicked() {
                 action = Some(Action::Rename(None));
             }
+            let categories = wide(ui, "Categories…", "G")
+                .on_hover_text("Group tags in categories, and give them colours");
+            if categories.clicked() {
+                action = Some(Action::Categories);
+            }
             ui.add_space(2.0);
         });
 
@@ -317,8 +329,8 @@ impl Sidebar {
                         {
                             action = Some(Action::Rename(Some(tc.tag.id)));
                         }
-                        let label =
-                            ui.add(egui::Button::selectable(highlighted, &tc.tag.name).truncate());
+                        let text = super::tag_look::text(categories.show_tag(&tc.tag.name));
+                        let label = ui.add(egui::Button::selectable(highlighted, text).truncate());
                         if highlighted && moved {
                             label.scroll_to_me(None);
                         }
@@ -346,7 +358,7 @@ impl Sidebar {
     }
 }
 
-/// A, D and C: the same as the buttons at the bottom of the sidebar.
+/// A, D, C and G: the same as the buttons at the bottom of the sidebar.
 fn button_shortcut(ui: &egui::Ui) -> Option<Action> {
     ui.input_mut(|i| {
         let action = if i.consume_key(Modifiers::NONE, Key::A) {
@@ -355,6 +367,8 @@ fn button_shortcut(ui: &egui::Ui) -> Option<Action> {
             Action::AddFolder
         } else if i.consume_key(Modifiers::NONE, Key::C) {
             Action::Rename(None)
+        } else if i.consume_key(Modifiers::NONE, Key::G) {
+            Action::Categories
         } else {
             return None;
         };

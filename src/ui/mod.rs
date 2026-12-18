@@ -5,6 +5,7 @@
 //! egui front end. All data logic lives in the `tagallery` core crate; this
 //! module only renders it and translates input into core calls.
 
+mod categories;
 mod compare;
 mod fonts;
 mod grid;
@@ -12,6 +13,7 @@ mod queue_strip;
 mod sidebar;
 mod similar;
 mod tag_dialog;
+mod tag_look;
 mod tag_tools;
 mod thumbnails;
 mod vaults;
@@ -32,6 +34,7 @@ use tagallery::picture;
 use tagallery::tag_editor::TagEditor;
 use tagallery::workers::Notify;
 
+use categories::CategoryDialog;
 use sidebar::Sidebar;
 use similar::{Fingerprinter, SimilarDialog, SimilarSearch};
 use tag_dialog::{Env, Outcome, TagDialog};
@@ -263,6 +266,7 @@ pub struct App {
     adding: Option<Adding>,
     editing: Option<EditTags>,
     tool: Option<ToolDialog>,
+    categories: Option<CategoryDialog>,
     /// Pending native file dialog (runs on its own thread).
     picker: Option<Receiver<Picked>>,
     /// Folder picked with "Add folder…", waiting for the user to choose
@@ -306,6 +310,7 @@ impl App {
             adding: None,
             editing: None,
             tool: None,
+            categories: None,
             picker: None,
             folder: None,
             scan: None,
@@ -329,6 +334,7 @@ impl App {
         self.adding.is_some()
             || self.editing.is_some()
             || self.tool.is_some()
+            || self.categories.is_some()
             || self.folder.is_some()
             || self.similar.is_some()
             || self.confirm_delete.is_some()
@@ -384,8 +390,13 @@ impl App {
             sidebar::Action::Remove(tag) => self.gallery.remove_filter(db, tag),
             sidebar::Action::Clear => self.gallery.clear_filter(db),
             sidebar::Action::Rename(tag) => {
-                let dialog = ToolDialog::new(db, tag);
+                let dialog = ToolDialog::new(db, self.library.categories(), tag);
                 self.tool = self.report(dialog);
+                return;
+            }
+            sidebar::Action::Categories => {
+                let dialog = CategoryDialog::new(&self.library);
+                self.categories = self.report(dialog);
                 return;
             }
             sidebar::Action::AddImages => {
@@ -606,6 +617,26 @@ impl App {
         self.report(refreshed);
     }
 
+    fn categories_ui(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = &mut self.categories else {
+            return;
+        };
+        let change = match dialog.show(ctx, &self.library) {
+            categories::Outcome::Pending => return,
+            categories::Outcome::Close => {
+                self.categories = None;
+                return;
+            }
+            categories::Outcome::Change(change) => change,
+        };
+        let result = change.apply(&mut self.library);
+        let failed = self.report(result).is_none();
+        if let Some(dialog) = &mut self.categories {
+            let reloaded = dialog.reload(&self.library, failed);
+            self.report(reloaded);
+        }
+    }
+
     // -------------------------------------------------------------- grid
 
     fn grid_ui(&mut self, ui: &mut egui::Ui) {
@@ -619,8 +650,13 @@ impl App {
             .size_range(160.0..=480.0)
             .show(ui, |ui| {
                 let shortcuts = !self.dialog_open();
-                self.sidebar
-                    .show(ui, &self.gallery, self.library.root(), shortcuts)
+                self.sidebar.show(
+                    ui,
+                    &self.gallery,
+                    self.library.categories(),
+                    self.library.root(),
+                    shortcuts,
+                )
             })
             .inner;
         if let Some(action) = action {
@@ -993,7 +1029,9 @@ impl App {
     /// there is one), with a drop shadow so they stay readable on light
     /// pictures. Lifted above the info bar while that is visible.
     ///
-    /// Each tag works as a button, in the buttons' font, outlined over the info bar's see-through black: clicking its name
+    /// Each tag works as a button, in the buttons' font, outlined over the
+    /// info bar's see-through black, or over its category's colour (with
+    /// black or white text, whichever reads better): clicking its name
     /// filters by that tag alone; the "+" after it (left out for tags
     /// already in the filter, set apart by a divider) adds it to the
     /// filter. Either way the image stays open.
@@ -1007,6 +1045,7 @@ impl App {
             return;
         }
         let filtered: Vec<_> = self.gallery.filter().iter().map(|t| t.id).collect();
+        let categories = self.library.categories();
 
         let view = ui.max_rect();
         let mut bottom = view.bottom() - BOTTOM_MARGIN;
@@ -1028,17 +1067,22 @@ impl App {
         let mut chips = Vec::new();
         let (mut x, mut y, mut row_height) = (0.0, 0.0, 0.0_f32);
         for tag in tags {
+            let shown = categories.show_tag(&tag.name);
+            let fill = shown.color.map(tag_look::color32);
+            let text_color = shown.color.map_or(egui::Color32::WHITE, |c| {
+                tag_look::color32(tagallery::categories::text_on(c))
+            });
             let mut chip = Vec::new();
             if !filtered.contains(&tag.id) {
                 chip.push((String::from("+"), TagClick::Add(tag.clone())));
             }
-            chip.insert(0, (tag.name.clone(), TagClick::Only(tag)));
+            chip.insert(0, (shown.label.clone(), TagClick::Only(tag)));
             let chip: Vec<_> = chip
                 .into_iter()
                 .map(|(text, click)| {
-                    let galley = painter.layout_no_wrap(text, font.clone(), egui::Color32::WHITE);
+                    let galley = painter.layout_no_wrap(text, font.clone(), text_color);
                     let size = galley.size() + 2.0 * padding;
-                    (galley, size, click)
+                    (galley, size, (click, shown.label.clone(), fill))
                 })
                 .collect();
             let chip_width: f32 = chip.iter().map(|(_, size, _)| size.x).sum();
@@ -1067,22 +1111,22 @@ impl App {
             }
             let height = parts.last().map_or(0.0, |(rect, ..)| rect.height());
             let outline = egui::Rect::from_min_max(egui::pos2(start, y), egui::pos2(x, y + height));
-            chips.push((outline, divider));
+            chips.push((outline, divider, fill));
             x += 2.0 * gap.x;
         }
         let origin = egui::vec2(view.left() + MARGIN, bottom - (y + row_height));
 
         // The info bar's see-through black behind each tag, so light pictures don't wash
-        // out the white text and outline.
-        for (rect, _) in &chips {
-            painter.rect_filled(rect.translate(origin), radius, OVERLAY_FILL);
+        // out the white text and outline; or the tag's category colour.
+        for (rect, _, fill) in &chips {
+            painter.rect_filled(rect.translate(origin), radius, fill.unwrap_or(OVERLAY_FILL));
         }
         let mut clicked = None;
-        for (i, (rect, corners, galley, click)) in parts.into_iter().enumerate() {
+        for (i, (rect, corners, galley, (click, label, fill))) in parts.into_iter().enumerate() {
             let rect = rect.translate(origin);
             let hint = match &click {
-                TagClick::Only(tag) => format!("Show only images tagged “{}”", tag.name),
-                TagClick::Add(tag) => format!("Add “{}” to the filter", tag.name),
+                TagClick::Only(_) => format!("Show only images tagged “{label}”"),
+                TagClick::Add(_) => format!("Add “{label}” to the filter"),
             };
             let response = ui
                 .interact(
@@ -1093,23 +1137,31 @@ impl App {
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text(hint);
             if response.hovered() || response.is_pointer_button_down_on() {
-                let visuals = ui.style().interact(&response);
-                painter.rect_filled(rect, corners, visuals.weak_bg_fill);
+                let hover = match fill {
+                    // Lighter, still the category's colour.
+                    Some(_) => egui::Color32::from_white_alpha(70),
+                    None => ui.style().interact(&response).weak_bg_fill,
+                };
+                painter.rect_filled(rect, corners, hover);
             }
             let pos = rect.min + padding;
-            for (offset, alpha) in [(2.0, 90), (1.0, 220)] {
-                painter.galley_with_override_text_color(
-                    pos + egui::vec2(offset, offset),
-                    galley.clone(),
-                    egui::Color32::from_black_alpha(alpha),
-                );
+            // The shadow is for white text over the picture; text on a
+            // solid colour doesn't need it.
+            if fill.is_none() {
+                for (offset, alpha) in [(2.0, 90), (1.0, 220)] {
+                    painter.galley_with_override_text_color(
+                        pos + egui::vec2(offset, offset),
+                        galley.clone(),
+                        egui::Color32::from_black_alpha(alpha),
+                    );
+                }
             }
             painter.galley(pos, galley, egui::Color32::WHITE);
             if response.clicked() {
                 clicked = Some(click);
             }
         }
-        for (rect, divider) in chips {
+        for (rect, divider, _) in chips {
             let rect = rect.translate(origin);
             let line = egui::Stroke::new(1.0, egui::Color32::from_white_alpha(170));
             painter.rect_stroke(rect, radius, line, egui::StrokeKind::Inside);
@@ -1178,6 +1230,7 @@ impl App {
         let indexing = self.indexing();
         Env {
             db: self.library.db(),
+            categories: self.library.categories(),
             viewer: &mut self.viewer,
             thumbs: &mut self.thumbs,
             fingerprints: &mut self.fingerprints,
@@ -1402,6 +1455,7 @@ impl eframe::App for App {
         self.confirm_delete_ui(&ctx);
         self.update_title(&ctx);
         self.tool_ui(&ctx);
+        self.categories_ui(&ctx);
         self.folder_ui(&ctx);
     }
 }

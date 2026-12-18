@@ -9,7 +9,8 @@
 //! Enter to pick, Esc to close. The new name field suggests existing tags
 //! the same way: ↑/↓ highlight one, Enter or Tab takes it.
 
-use eframe::egui::{self, Id, Key, Modifiers, PopupCloseBehavior};
+use eframe::egui::{self, Id, Key, Modifiers, PopupCloseBehavior, RichText};
+use tagallery::categories::Categories;
 use tagallery::db::{Database, TagCount, TagId};
 use tagallery::tag_change::{self, Plan, TagChange};
 use tagallery::tag_editor::matching as filter_tags;
@@ -23,6 +24,8 @@ pub enum Outcome {
 pub struct ToolDialog {
     /// Snapshot of all tags when the dialog opened.
     tags: Vec<TagCount>,
+    /// For showing the tags (they don't change while the dialog is open).
+    categories: Categories,
     selected: Option<TagId>,
     text: String,
     focus_requested: bool,
@@ -43,7 +46,11 @@ pub struct ToolDialog {
 }
 
 impl ToolDialog {
-    pub fn new(db: &Database, selected: Option<TagId>) -> tagallery::Result<Self> {
+    pub fn new(
+        db: &Database,
+        categories: &Categories,
+        selected: Option<TagId>,
+    ) -> tagallery::Result<Self> {
         let tags = db.all_tags()?;
         // Start from the current name: renames are usually small edits.
         let text = selected
@@ -52,6 +59,7 @@ impl ToolDialog {
             .unwrap_or_default();
         Ok(Self {
             tags,
+            categories: categories.clone(),
             selected,
             text,
             focus_requested: false,
@@ -222,10 +230,10 @@ impl ToolDialog {
                         for (n, &index) in matches.iter().enumerate() {
                             let tc = &self.tags[index];
                             let highlighted = n == self.search_highlight;
-                            let item = ui.selectable_label(
-                                highlighted,
-                                format!("{}  ({})", tc.tag.name, tc.count),
-                            );
+                            let shown = self.categories.show_tag(&tc.tag.name);
+                            let text = RichText::new(format!("{}  ({})", shown.label, tc.count));
+                            let text = super::tag_look::with_color(text, shown.color);
+                            let item = ui.selectable_label(highlighted, text);
                             if highlighted && moved {
                                 item.scroll_to_me(None);
                             }

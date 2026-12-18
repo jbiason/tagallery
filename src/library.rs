@@ -16,7 +16,8 @@ use std::path::{Path, PathBuf};
 
 use image::DynamicImage;
 
-use crate::db::{Database, Image, ImageId, Tag, TagId};
+use crate::categories::{Categories, Rgb};
+use crate::db::{CategoryId, Database, Image, ImageId, Tag, TagId};
 use crate::similar::Fingerprint;
 use crate::tag_change::TagChange;
 use crate::{Error, Result, picture, similar, tagfile, thumbs};
@@ -127,17 +128,65 @@ pub struct Library {
     db: Database,
     root: PathBuf,
     warnings: Vec<String>,
+    /// Kept up to date by every change made here.
+    categories: Categories,
 }
 
 impl Library {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let db = Database::open(path)?;
         let root = db.root().expect("file databases have a root").to_path_buf();
+        let categories = Categories::load(&db)?;
         Ok(Self {
             db,
             root,
             warnings: Vec::new(),
+            categories,
         })
+    }
+
+    /// The categories, and which tags are in them (see [`crate::categories`]).
+    pub fn categories(&self) -> &Categories {
+        &self.categories
+    }
+
+    /// Reloads [`Self::categories`] after `result`, whether it worked or
+    /// not (a failed change may have done part of its work).
+    fn categorized<T>(&mut self, result: Result<T>) -> Result<T> {
+        match Categories::load(&self.db) {
+            Ok(categories) => self.categories = categories,
+            Err(e) => self
+                .warnings
+                .push(format!("couldn't load the categories: {e}")),
+        }
+        result
+    }
+
+    pub fn add_category(&mut self, name: &str, color: Option<Rgb>) -> Result<CategoryId> {
+        let result = self.db.add_category(name, color);
+        self.categorized(result)
+    }
+
+    pub fn rename_category(&mut self, id: CategoryId, name: &str) -> Result<()> {
+        let result = self.db.rename_category(id, name);
+        self.categorized(result)
+    }
+
+    pub fn set_category_color(&mut self, id: CategoryId, color: Option<Rgb>) -> Result<()> {
+        let result = self.db.set_category_color(id, color);
+        self.categorized(result)
+    }
+
+    /// Deletes a category; its tags are left without one.
+    pub fn delete_category(&mut self, id: CategoryId) -> Result<()> {
+        let result = self.db.delete_category(id);
+        self.categorized(result)
+    }
+
+    /// Puts the tags named `tags` in `category`, or in none.
+    pub fn set_tag_category(&mut self, tags: &[&str], category: Option<CategoryId>) -> Result<()> {
+        let result = self.db.set_tag_category(tags, category);
+        self.categorized(result)
     }
 
     /// The folder images must be in (or below): the database file's
@@ -191,7 +240,8 @@ impl Library {
         if !path.is_file() {
             return Err(Error::NotAFile(path));
         }
-        let id = self.db.add_image(&path, tags)?;
+        let added = self.db.add_image(&path, tags);
+        let id = self.categorized(added)?;
         self.sync_tag_file(&Image {
             id,
             path: path.clone(),
@@ -306,7 +356,8 @@ impl Library {
 
     /// Replaces the tags of an image and updates its `.tag` file.
     pub fn set_tags(&mut self, image: ImageId, tags: &[&str]) -> Result<()> {
-        self.db.set_tags(image, tags)?;
+        let result = self.db.set_tags(image, tags);
+        self.categorized(result)?;
         if let Some(image) = self.db.image(image)? {
             self.sync_tag_file(&image);
         }
@@ -316,7 +367,8 @@ impl Library {
     /// Renames a tag and updates the `.tag` files of the images carrying it.
     pub fn rename_tag(&mut self, tag: TagId, new_name: &str) -> Result<()> {
         let affected = self.db.images_with_tags(&[tag])?;
-        self.db.rename_tag(tag, new_name)?;
+        let result = self.db.rename_tag(tag, new_name);
+        self.categorized(result)?;
         affected.iter().for_each(|i| self.sync_tag_file(i));
         Ok(())
     }
@@ -325,7 +377,8 @@ impl Library {
     /// [`Database::move_tag`]) and updates their `.tag` files.
     pub fn move_tag(&mut self, from: TagId, to: &str) -> Result<Tag> {
         let affected = self.db.images_with_tags(&[from])?;
-        let tag = self.db.move_tag(from, to)?;
+        let result = self.db.move_tag(from, to);
+        let tag = self.categorized(result)?;
         affected.iter().for_each(|i| self.sync_tag_file(i));
         Ok(tag)
     }

@@ -24,12 +24,14 @@
 use std::path::Path;
 
 use eframe::egui::{self, Id, Key, Modifiers, RichText};
+use tagallery::categories::Categories;
 use tagallery::db::{Database, ImageId};
 use tagallery::tag_editor::{Suggestion, TagEditor};
 
 use super::compare::{self, CompareDialog};
 use super::queue_strip;
 use super::similar::{Fingerprinter, SimilarSearch};
+use super::tag_look;
 use super::thumbnails::ThumbnailCache;
 use super::viewer::Viewer;
 
@@ -61,6 +63,7 @@ pub enum Outcome {
 /// What the dialog reads from and draws with.
 pub struct Env<'a> {
     pub db: &'a Database,
+    pub categories: &'a Categories,
     pub viewer: &'a mut Viewer,
     pub thumbs: &'a mut ThumbnailCache,
     pub fingerprints: &'a mut Fingerprinter,
@@ -164,6 +167,7 @@ impl TagDialog {
     ) -> Outcome {
         let Env {
             db,
+            categories,
             viewer,
             thumbs,
             fingerprints,
@@ -233,7 +237,7 @@ impl TagDialog {
                         thumbs: &mut *thumbs,
                         indexing,
                     };
-                    if let Some(o) = self.side(ui, image, db, similar, &mut copy) {
+                    if let Some(o) = self.side(ui, image, db, categories, similar, &mut copy) {
                         outcome = o;
                     }
                 });
@@ -278,6 +282,7 @@ impl TagDialog {
         ui: &mut egui::Ui,
         image: &Path,
         db: &Database,
+        categories: &Categories,
         similar: Similar,
         copy: &mut bool,
     ) -> Option<Outcome> {
@@ -299,7 +304,7 @@ impl TagDialog {
             super::similar::update(search, ui.ctx(), db, fingerprints, indexing);
         }
 
-        self.chips(ui);
+        self.chips(ui, categories);
         ui.add_space(4.0);
         if self.input(ui, db) {
             outcome = Some(Outcome::Save);
@@ -414,7 +419,7 @@ impl TagDialog {
             ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink(false)
-                    .show(ui, |ui| self.suggestions(ui));
+                    .show(ui, |ui| self.suggestions(ui, categories));
             });
         });
         outcome
@@ -425,15 +430,17 @@ impl TagDialog {
         self.focus_requested = false; // back to the tag input
     }
 
-    fn chips(&mut self, ui: &mut egui::Ui) {
+    fn chips(&mut self, ui: &mut egui::Ui, categories: &Categories) {
         let mut remove = None;
         ui.horizontal_wrapped(|ui| {
             if self.editor.tags().is_empty() {
                 ui.weak("No tags yet.");
             }
             for (i, tag) in self.editor.tags().iter().enumerate() {
+                let shown = categories.show(tag);
+                let label = format!("{}  ✕", shown.label);
                 if ui
-                    .button(format!("{tag}  ✕"))
+                    .button(tag_look::with_color(RichText::new(label), shown.color))
                     .on_hover_text("Remove")
                     .clicked()
                 {
@@ -497,13 +504,21 @@ impl TagDialog {
         save
     }
 
-    fn suggestions(&mut self, ui: &mut egui::Ui) {
+    fn suggestions(&mut self, ui: &mut egui::Ui, categories: &Categories) {
         let mut accept = None;
         let highlighted = self.editor.highlighted();
         for (i, suggestion) in self.editor.suggestions().iter().enumerate() {
             let text = match suggestion {
-                Suggestion::Existing { name, count } => RichText::new(format!("{name}  ({count})")),
-                Suggestion::Create(name) => RichText::new(format!("Create “{name}”")).italics(),
+                Suggestion::Existing { name, count } => {
+                    let shown = categories.show_tag(name);
+                    let text = RichText::new(format!("{}  ({count})", shown.label));
+                    tag_look::with_color(text, shown.color)
+                }
+                Suggestion::Create(entry) => {
+                    let shown = categories.show(entry);
+                    let text = RichText::new(format!("Create “{}”", shown.label)).italics();
+                    tag_look::with_color(text, shown.color)
+                }
             };
             let item = ui.selectable_label(highlighted == Some(i), text);
             if highlighted == Some(i) && self.highlight_moved {

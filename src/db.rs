@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 
+use crate::categories::{self, Rgb};
 use crate::similar::Fingerprint;
 use crate::{Error, Result};
 
@@ -22,6 +23,17 @@ pub struct ImageId(pub i64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TagId(pub i64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CategoryId(pub i64);
+
+/// A group of tags (see [`crate::categories`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Category {
+    pub id: CategoryId,
+    pub name: String,
+    pub color: Option<Rgb>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {
@@ -51,7 +63,7 @@ pub struct TagCount {
     pub count: u64,
 }
 
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
 
 /// The schema as of version 3; [`migrate`] brings it up to date.
 const SCHEMA: &str = "
@@ -406,15 +418,29 @@ impl Database {
         {
             return Err(Error::TagExists(existing.name));
         }
-        self.conn.execute(
+        let tx = self.conn.transaction()?;
+        let old_name: String =
+            tx.query_row("SELECT name FROM tags WHERE id = ?1", [tag.0], |r| r.get(0))?;
+        tx.execute(
             "UPDATE tags SET name = ?2 WHERE id = ?1",
             params![tag.0, new_name],
         )?;
+        // The category goes with the tag; one left for the new name (by
+        // an unused tag of that name) gives way.
+        if old_name != new_name {
+            tx.execute("DELETE FROM tag_categories WHERE tag = ?1", [&new_name])?;
+            tx.execute(
+                "UPDATE tag_categories SET tag = ?2 WHERE tag = ?1",
+                params![old_name, new_name],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
     /// Moves every image from tag `from` to the tag named `to` (created if
-    /// needed), then deletes `from`. Returns the target tag.
+    /// needed), then deletes `from`. Returns the target tag. The target
+    /// keeps its category (or lack of one); `from`'s is forgotten.
     pub fn move_tag(&mut self, from: TagId, to: &str) -> Result<Tag> {
         let to = normalize_tag(to)?;
         let tx = self.conn.transaction()?;
@@ -425,6 +451,11 @@ impl Database {
                  SELECT image_id, ?2 FROM image_tags WHERE tag_id = ?1",
                 params![from.0, target.0],
             )?;
+            tx.execute(
+                "DELETE FROM tag_categories
+                 WHERE tag = (SELECT name FROM tags WHERE id = ?1)",
+                [from.0],
+            )?;
             tx.execute("DELETE FROM tags WHERE id = ?1", [from.0])?;
         }
         let tag = tx.query_row(
@@ -434,6 +465,95 @@ impl Database {
         )?;
         tx.commit()?;
         Ok(tag)
+    }
+
+    // ------------------------------------------------------------ categories
+
+    /// All categories, alphabetically.
+    pub fn categories(&self) -> Result<Vec<Category>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, name, color FROM categories ORDER BY name")?;
+        Ok(stmt
+            .query_map([], row_to_category)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Creates a category. Fails with [`Error::CategoryExists`] if the name
+    /// is taken.
+    pub fn add_category(&mut self, name: &str, color: Option<Rgb>) -> Result<CategoryId> {
+        let name = categories::normalize_category(name)?;
+        if let Some(existing) = category_id(&self.conn, &name)? {
+            let name = self.category_name(existing)?;
+            return Err(Error::CategoryExists(name));
+        }
+        self.conn.execute(
+            "INSERT INTO categories (name, color) VALUES (?1, ?2)",
+            params![name, color.map(categories::rgb_to_int)],
+        )?;
+        Ok(CategoryId(self.conn.last_insert_rowid()))
+    }
+
+    pub fn rename_category(&mut self, id: CategoryId, name: &str) -> Result<()> {
+        let name = categories::normalize_category(name)?;
+        if let Some(existing) = category_id(&self.conn, &name)?
+            && existing != id
+        {
+            return Err(Error::CategoryExists(self.category_name(existing)?));
+        }
+        self.conn.execute(
+            "UPDATE categories SET name = ?2 WHERE id = ?1",
+            params![id.0, name],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_category_color(&mut self, id: CategoryId, color: Option<Rgb>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE categories SET color = ?2 WHERE id = ?1",
+            params![id.0, color.map(categories::rgb_to_int)],
+        )?;
+        Ok(())
+    }
+
+    /// Deletes a category; its tags are left without one.
+    pub fn delete_category(&mut self, id: CategoryId) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM categories WHERE id = ?1", [id.0])?;
+        Ok(())
+    }
+
+    /// Which category each categorized tag name is in. Names of tags no
+    /// image carries any more are included: the category stays with the
+    /// name, ready for when it's used again.
+    pub fn tag_categories(&self) -> Result<Vec<(String, CategoryId)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT tag, category_id FROM tag_categories")?;
+        Ok(stmt
+            .query_map([], |r| Ok((r.get(0)?, CategoryId(r.get(1)?))))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Puts the tags named `tags` in `category`, or in none.
+    pub fn set_tag_category(&mut self, tags: &[&str], category: Option<CategoryId>) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for tag in tags {
+            let Ok(tag) = normalize_tag(tag) else {
+                continue;
+            };
+            assign_category(&tx, &tag, category)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn category_name(&self, id: CategoryId) -> Result<String> {
+        Ok(self
+            .conn
+            .query_row("SELECT name FROM categories WHERE id = ?1", [id.0], |r| {
+                r.get(0)
+            })?)
     }
 }
 
@@ -474,6 +594,22 @@ fn migrate(conn: &Connection, from: i64, root: Option<&Path>) -> Result<()> {
              WHERE lower(path) LIKE '%.gif' OR lower(path) LIKE '%.webp';",
         )?;
     }
+    if from < 7 {
+        // Categories go by tag name, not id: unused tags are deleted, and
+        // the category must still be there when the name is used again.
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS categories (
+                 id    INTEGER PRIMARY KEY,
+                 name  TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                 color INTEGER
+             );
+             CREATE TABLE IF NOT EXISTS tag_categories (
+                 tag         TEXT PRIMARY KEY COLLATE NOCASE,
+                 category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE
+             ) WITHOUT ROWID;
+             CREATE INDEX IF NOT EXISTS tag_categories_by_category ON tag_categories(category_id);",
+        )?;
+    }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     Ok(())
 }
@@ -498,16 +634,21 @@ fn escape_like(s: &str) -> String {
         .replace('_', "\\_")
 }
 
-/// Tags are stored trimmed and lowercased, whatever was typed.
+/// Tags are stored trimmed and lowercased, whatever was typed. They can't
+/// contain `:`, which separates a category from a tag (see
+/// [`crate::categories::split`]).
 pub fn normalize_tag(name: &str) -> Result<String> {
     let name = normalize_name(name);
     if name.is_empty() {
         return Err(Error::EmptyTag);
     }
+    if name.contains(':') {
+        return Err(Error::ColonInName(name));
+    }
     Ok(name)
 }
 
-fn normalize_name(name: &str) -> String {
+pub(crate) fn normalize_name(name: &str) -> String {
     name.trim().to_lowercase()
 }
 
@@ -613,12 +754,18 @@ fn ensure_tag(conn: &Connection, name: &str) -> Result<TagId> {
     )?))
 }
 
+/// `tags` may be written `category:tag`, which also puts the tag in that
+/// category (created if needed).
 fn replace_tags(conn: &Connection, image: ImageId, tags: &[&str]) -> Result<()> {
     conn.execute("DELETE FROM image_tags WHERE image_id = ?1", [image.0])?;
-    for name in tags {
-        let Ok(name) = normalize_tag(name) else {
+    for entry in tags {
+        let Ok((category, name)) = categories::split(entry) else {
             continue;
         };
+        if let Some(category) = category {
+            let id = ensure_category(conn, &category)?;
+            assign_category(conn, &name, Some(id))?;
+        }
         let tag = ensure_tag(conn, &name)?;
         conn.execute(
             "INSERT OR IGNORE INTO image_tags (image_id, tag_id) VALUES (?1, ?2)",
@@ -626,6 +773,42 @@ fn replace_tags(conn: &Connection, image: ImageId, tags: &[&str]) -> Result<()> 
         )?;
     }
     delete_orphan_tags(conn)
+}
+
+fn category_id(conn: &Connection, name: &str) -> Result<Option<CategoryId>> {
+    Ok(conn
+        .query_row("SELECT id FROM categories WHERE name = ?1", [name], |r| {
+            r.get(0).map(CategoryId)
+        })
+        .optional()?)
+}
+
+fn ensure_category(conn: &Connection, name: &str) -> Result<CategoryId> {
+    if let Some(id) = category_id(conn, name)? {
+        return Ok(id);
+    }
+    conn.execute("INSERT INTO categories (name) VALUES (?1)", [name])?;
+    Ok(CategoryId(conn.last_insert_rowid()))
+}
+
+fn assign_category(conn: &Connection, tag: &str, category: Option<CategoryId>) -> Result<()> {
+    match category {
+        Some(id) => conn.execute(
+            "INSERT INTO tag_categories (tag, category_id) VALUES (?1, ?2)
+             ON CONFLICT(tag) DO UPDATE SET category_id = excluded.category_id",
+            params![tag, id.0],
+        )?,
+        None => conn.execute("DELETE FROM tag_categories WHERE tag = ?1", [tag])?,
+    };
+    Ok(())
+}
+
+fn row_to_category(r: &rusqlite::Row) -> rusqlite::Result<Category> {
+    Ok(Category {
+        id: CategoryId(r.get(0)?),
+        name: r.get(1)?,
+        color: r.get::<_, Option<i64>>(2)?.map(categories::int_to_rgb),
+    })
 }
 
 fn delete_orphan_tags(conn: &Connection) -> Result<()> {
