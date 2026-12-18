@@ -93,9 +93,15 @@ pub struct Database {
 }
 
 impl Database {
+    /// Opens (or creates) a library database. One made by an older version
+    /// is copied first (see [`backup_path`]), then upgraded.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         let conn = Connection::open(path)?;
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if (1..SCHEMA_VERSION).contains(&version) {
+            backup(&conn, path, version)?;
+        }
         let parent = std::path::absolute(path)?
             .parent()
             .map(Path::to_path_buf)
@@ -558,6 +564,53 @@ impl Database {
 }
 
 // -------------------------------------------------------------------- helpers
+
+/// Where the copy of a database at schema `version` is kept before it's
+/// upgraded: `tagallery.db` → `tagallery.v6`.
+pub fn backup_path(path: &Path, version: i64) -> PathBuf {
+    path.with_extension(format!("v{version}"))
+}
+
+/// Copies the database (schema `version`) to [`backup_path`], replacing
+/// any copy there, then deletes the copies of other versions: only the
+/// latest one is kept.
+fn backup(conn: &Connection, path: &Path, version: i64) -> Result<()> {
+    let target = backup_path(path, version);
+    let failed = |reason: String| Error::Backup {
+        path: target.clone(),
+        reason,
+    };
+    match std::fs::remove_file(&target) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(failed(e.to_string())),
+        _ => {}
+    }
+    // A consistent copy even with a journal or WAL file next to it.
+    let target_str = path_to_str(&target)?;
+    conn.execute("VACUUM INTO ?1", [target_str])
+        .map_err(|e| failed(e.to_string()))?;
+
+    let (Some(dir), Some(stem)) = (target.parent(), path.file_stem()) else {
+        return Ok(());
+    };
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    let prefix = format!("{}.v", stem.to_string_lossy());
+    for entry in std::fs::read_dir(dir)?.flatten() {
+        let name = entry.file_name();
+        let Some(old) = name.to_str().and_then(|n| n.strip_prefix(&prefix)) else {
+            continue;
+        };
+        if !old.is_empty() && old.bytes().all(|b| b.is_ascii_digit()) && old != version.to_string()
+        {
+            // An old copy left behind is harmless; don't stop the upgrade.
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    Ok(())
+}
 
 /// Upgrades a database at schema `from` to [`SCHEMA_VERSION`], inside the
 /// caller's transaction.
@@ -1188,6 +1241,50 @@ mod tests {
         }
         let db = Database::open(&file).unwrap();
         assert_eq!(db.images_without_fingerprint().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn upgrade_keeps_a_copy_of_the_previous_version_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tagallery.db");
+        let downgrade = |to: i64| {
+            let conn = Connection::open(&file).unwrap();
+            conn.pragma_update(None, "user_version", to).unwrap();
+        };
+        {
+            let mut db = Database::open(&file).unwrap();
+            db.add_image(&dir.path().join("a.jpg"), &["x"]).unwrap();
+        }
+        assert!(!backup_path(&file, SCHEMA_VERSION).exists(), "new: no copy");
+        // Unrelated files with a similar name are left alone.
+        std::fs::write(dir.path().join("tagallery.vbak"), "").unwrap();
+        std::fs::write(dir.path().join("other.v3"), "").unwrap();
+
+        downgrade(SCHEMA_VERSION - 2);
+        Database::open(&file).unwrap();
+        let older = backup_path(&file, SCHEMA_VERSION - 2);
+        assert!(older.exists());
+        let copy: i64 = Connection::open(&older)
+            .unwrap()
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(copy, SCHEMA_VERSION - 2, "copied before the upgrade");
+        // Up to date: nothing more happens.
+        Database::open(&file).unwrap();
+        assert!(older.exists());
+
+        downgrade(SCHEMA_VERSION - 1);
+        Database::open(&file).unwrap();
+        assert!(backup_path(&file, SCHEMA_VERSION - 1).exists());
+        assert!(!older.exists(), "only the latest copy is kept");
+        assert!(dir.path().join("tagallery.vbak").exists());
+        assert!(dir.path().join("other.v3").exists());
+        // The copy is a working database.
+        let copy = Connection::open(backup_path(&file, SCHEMA_VERSION - 1)).unwrap();
+        let images: i64 = copy
+            .query_row("SELECT COUNT(*) FROM images", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(images, 1);
     }
 
     #[test]

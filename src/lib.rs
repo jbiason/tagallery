@@ -58,6 +58,10 @@ pub enum Error {
     Trash { path: PathBuf, reason: String },
     #[error("the image is no longer in the library")]
     UnknownImage(db::ImageId),
+    /// The copy made before upgrading an older library failed; the
+    /// library was left as it was.
+    #[error("couldn't back up the library to {} before upgrading it: {reason}", path.display())]
+    Backup { path: PathBuf, reason: String },
     #[error("{} can't replace itself", .0.display())]
     SameImage(PathBuf),
 }
