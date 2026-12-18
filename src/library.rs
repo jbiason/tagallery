@@ -148,7 +148,7 @@ impl Library {
         changed.iter().for_each(|i| library.sync_tag_file(i));
         if !skipped.is_empty() {
             library.warnings.push(format!(
-                "these tags have more than one “:”, so they couldn't be split into category and tag: {}",
+                "these tags have nothing after their “:”, so they couldn't be split into category and tag: {}",
                 skipped.join(", ")
             ));
         }
@@ -353,7 +353,7 @@ impl Library {
             .db
             .tags_of(existing)?
             .into_iter()
-            .map(|t| t.name)
+            .map(|t| crate::categories::typed(&t.name))
             .collect();
         self.delete(&image.path, how)?;
         let tags: Vec<&str> = kept
@@ -484,7 +484,12 @@ impl Library {
 
     fn sync_tag_file(&mut self, image: &Image) {
         let result = self.db.tags_of(image.id).and_then(|tags| {
-            let names: Vec<&str> = tags.iter().map(|t| t.name.as_str()).collect();
+            // As typed, so reading them back (to pre-fill the tags of an
+            // image added again) gives the same tags.
+            let names: Vec<String> = tags
+                .iter()
+                .map(|t| crate::categories::typed(&t.name))
+                .collect();
             tagfile::write(&image.path, &names)
         });
         if let Err(e) = result {

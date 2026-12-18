@@ -108,15 +108,11 @@ impl Adding {
         }
         self.past = index.map(|index| {
             let done = &self.queue.done()[index];
-            let tags: Vec<String> = db
-                .tags_of(done.image)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|t| t.name)
-                .collect();
+            let tags = db.tags_of(done.image).unwrap_or_default();
             let (_, total) = self.queue.position();
             let title = format!("Added image ({} of {total})", done.position);
-            let mut dialog = TagDialog::new(title, TagEditor::new(tags), false);
+            let editor = TagEditor::from_names(tags.iter().map(|t| &t.name));
+            let mut dialog = TagDialog::new(title, editor, false);
             dialog.deletable = true;
             dialog.revisiting = true;
             Past { index, dialog }
@@ -1212,12 +1208,8 @@ impl App {
         let Some(image) = self.gallery.selected().cloned() else {
             return;
         };
-        let tags: Vec<String> = self
-            .tags_of(image.id)
-            .iter()
-            .map(|t| t.name.clone())
-            .collect();
-        let dialog = TagDialog::new("Edit tags".into(), TagEditor::new(tags), false);
+        let editor = TagEditor::from_names(self.tags_of(image.id).iter().map(|t| &t.name));
+        let dialog = TagDialog::new("Edit tags".into(), editor, false);
         self.editing = Some(EditTags {
             image: image.id,
             path: image.path,

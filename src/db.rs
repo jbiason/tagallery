@@ -695,11 +695,12 @@ fn migrate(
     Ok(split)
 }
 
-/// Schema 7: tags named like `category: tag` (from before categories, when
-/// `:` was allowed in names) become the tag in that category, creating the
-/// category if needed and merging into an existing tag of that name.
-/// Returns the images whose tags changed, and the names that couldn't be
-/// split (say, `a:b:c`), which are left alone.
+/// Schema 7: tags named like `category: tag` (from before categories)
+/// become the tag in that category, split at the first `:` (`aspect: 16:9`
+/// is "16:9" in "aspect"), creating the category if needed and merging
+/// into an existing tag of that name. Returns the images whose tags
+/// changed, and the names that couldn't be split (nothing after the `:`,
+/// say `source:`), which are left alone.
 fn split_category_tags(conn: &Connection) -> Result<(Vec<ImageId>, Vec<String>)> {
     let old: Vec<Tag> = conn
         .prepare("SELECT id, name FROM tags WHERE instr(name, ':') > 0 ORDER BY name")?
@@ -766,16 +767,13 @@ fn escape_like(s: &str) -> String {
         .replace('_', "\\_")
 }
 
-/// Tags are stored trimmed and lowercased, whatever was typed. They can't
-/// contain `:`, which separates a category from a tag (see
-/// [`crate::categories::split`]).
+/// Tags are stored trimmed and lowercased, whatever was typed. (Where
+/// tags are typed, a `:` separates a category from the tag; see
+/// [`crate::categories::split`].)
 pub fn normalize_tag(name: &str) -> Result<String> {
     let name = normalize_name(name);
     if name.is_empty() {
         return Err(Error::EmptyTag);
-    }
-    if name.contains(':') {
-        return Err(Error::ColonInName(name));
     }
     Ok(name)
 }
@@ -1333,7 +1331,12 @@ mod tests {
                 db.add_image(&dir.path().join(name), tags).unwrap();
             }
             // Written straight in: such names can't be made any more.
-            for (name, image) in [("source: phone", 1), ("source:camera", 1), ("a:b:c", 3)] {
+            for (name, image) in [
+                ("source: phone", 1),
+                ("source:camera", 1),
+                ("aspect: 16:9", 1),
+                ("broken:", 3),
+            ] {
                 db.conn
                     .execute("INSERT INTO tags (name) VALUES (?1)", [name])
                     .unwrap();
@@ -1353,25 +1356,28 @@ mod tests {
         let mut db = Database::open(&file).unwrap();
         let (images, skipped) = db.take_split_tags().unwrap();
         assert_eq!(names(&images), ["a"]);
-        assert_eq!(skipped, ["a:b:c"]);
+        assert_eq!(skipped, ["broken:"]);
         assert_eq!(db.take_split_tags().unwrap(), (vec![], vec![]));
         assert_eq!(
             tag_names(&db.tags_of(ImageId(1)).unwrap()),
-            ["camera", "phone", "x"]
+            ["16:9", "camera", "phone", "x"]
         );
         assert_eq!(
             names(&db.images_with_tags(&[tag(&db, "camera")]).unwrap()),
             ["a", "b"]
         );
-        let source = db.categories().unwrap();
-        assert_eq!(source.len(), 1);
+        let cats = db.categories().unwrap();
+        let names: Vec<_> = cats.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["aspect", "source"]);
+        let (aspect, source) = (cats[0].id, cats[1].id);
         let mut assigned = db.tag_categories().unwrap();
         assigned.sort();
         assert_eq!(
             assigned,
             [
-                ("camera".into(), source[0].id),
-                ("phone".into(), source[0].id)
+                ("16:9".into(), aspect),
+                ("camera".into(), source),
+                ("phone".into(), source)
             ]
         );
     }

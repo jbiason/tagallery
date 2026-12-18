@@ -44,7 +44,7 @@ pub enum Error {
     CategoryExists(String),
     #[error("category names cannot be empty")]
     EmptyCategory,
-    #[error("{0:?}: names cannot contain “:” (it separates a category from a tag)")]
+    #[error("{0:?}: category names cannot contain “:” (it separates a category from a tag)")]
     ColonInName(String),
     #[error("not a file: {0:?}")]
     NotAFile(PathBuf),

@@ -9,7 +9,10 @@
 //!
 //! Categories belong to tag *names*, kept in the database only (not in the
 //! `.tag` sidecars). Where tags are typed, `source:drone` (or
-//! `source: drone`) means the tag "drone" in the category "source".
+//! `source: drone`) means the tag "drone" in the category "source". Only
+//! the first `:` separates them, so tags can contain `:` (`aspect: 16:9`);
+//! such a tag without a category is typed with a `:` in front (`:16:9`),
+//! see [`typed`].
 
 use std::collections::HashMap;
 
@@ -19,10 +22,11 @@ use crate::{Error, Result};
 /// A colour as red, green, blue.
 pub type Rgb = [u8; 3];
 
-/// Splits a typed tag into its category (if any) and the tag, both
-/// normalized like tags are: `"Source: Drone"` → `(Some("source"),
-/// "drone")`. A blank category (`":drone"`) is no category. Fails if the
-/// tag part is empty or still has a `:`.
+/// Splits a typed tag at its first `:` into its category (if any) and the
+/// tag, both normalized like tags are: `"Source: Drone"` →
+/// `(Some("source"), "drone")`, `"aspect: 16:9"` → `(Some("aspect"),
+/// "16:9")`. A blank category (`":16:9"`) is no category. Fails if the tag
+/// part is empty.
 pub fn split(entry: &str) -> Result<(Option<String>, String)> {
     match entry.split_once(':') {
         Some((category, tag)) => {
@@ -34,11 +38,22 @@ pub fn split(entry: &str) -> Result<(Option<String>, String)> {
     }
 }
 
-/// The typed form of a tag in `category`: `source:drone`.
+/// The typed form of a tag in `category`: `source:drone`; or, without a
+/// category, [`typed`].
 pub fn join(category: Option<&str>, tag: &str) -> String {
     match category {
         Some(category) => format!("{category}:{tag}"),
-        None => tag.to_owned(),
+        None => typed(tag),
+    }
+}
+
+/// How the tag named `name` is typed so it's read back as that name, with
+/// no category: a `:` in front when it contains one (`:16:9`).
+pub fn typed(name: &str) -> String {
+    if name.contains(':') {
+        format!(":{name}")
+    } else {
+        name.to_owned()
     }
 }
 
@@ -170,7 +185,11 @@ mod tests {
         assert_eq!(split(" drone ").unwrap(), (None, "drone".to_owned()));
         assert_eq!(split(":drone").unwrap(), (None, "drone".to_owned()));
         assert!(matches!(split("source:"), Err(Error::EmptyTag)));
-        assert!(matches!(split("a:b:c"), Err(Error::ColonInName(_))));
+        assert_eq!(split("aspect: 16:9").unwrap(), some("aspect", "16:9"));
+        assert_eq!(split(":16:9").unwrap(), (None, "16:9".to_owned()));
+        assert_eq!(split(&typed("16:9")).unwrap(), (None, "16:9".to_owned()));
+        assert_eq!(join(None, "16:9"), ":16:9");
+        assert_eq!(join(Some("aspect"), "16:9"), "aspect:16:9");
     }
 
     #[test]
@@ -200,6 +219,25 @@ mod tests {
         let cats = Categories::load(&db).unwrap();
         assert_eq!(cats.show_tag("gopro").label, "gear: gopro");
         assert_eq!(cats.list().len(), 2);
+    }
+
+    #[test]
+    fn tags_with_colons_take_a_category() {
+        let mut db = Database::open_in_memory().unwrap();
+        db.add_image(Path::new("/a.jpg"), &[":16:9", "time: 10:30"])
+            .unwrap();
+        let names: Vec<_> = db
+            .tags_of(crate::db::ImageId(1))
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        assert_eq!(names, ["10:30", "16:9"]);
+        let aspect = db.add_category("aspect", None).unwrap();
+        db.set_tag_category(&["16:9"], Some(aspect)).unwrap();
+        let cats = Categories::load(&db).unwrap();
+        assert_eq!(cats.show_tag("16:9").label, "aspect: 16:9");
+        assert_eq!(cats.show(":10:30").label, "time: 10:30");
     }
 
     #[test]

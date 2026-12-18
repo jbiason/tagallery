@@ -13,7 +13,8 @@
 //!
 //! Typing `category:tag` (or `category: tag`) matches on the tag part, and
 //! whichever tag is then picked is put in that category when saved (see
-//! [`crate::categories`]): such tags are kept as `category:tag`.
+//! [`crate::categories`]): such tags are kept as `category:tag`. Tags whose
+//! name has a `:` are kept as `:name` (see [`categories::typed`]).
 
 use crate::Result;
 use crate::categories;
@@ -78,6 +79,14 @@ pub struct TagEditor {
 }
 
 impl TagEditor {
+    /// Starts with the library tags named `names` (as stored, no
+    /// categories in them).
+    pub fn from_names<S: AsRef<str>>(names: impl IntoIterator<Item = S>) -> Self {
+        Self::new(names.into_iter().map(|n| categories::typed(n.as_ref())))
+    }
+
+    /// Starts with typed tags (`category:tag` allowed), e.g. from a `.tag`
+    /// file.
     pub fn new<S: Into<String>>(tags: impl IntoIterator<Item = S>) -> Self {
         let mut editor = Self::default();
         for tag in tags {
@@ -138,7 +147,7 @@ impl TagEditor {
         let chosen = self.contains(&tag);
 
         self.suggestions.clear();
-        // A blank tag or a second ":" can't be created.
+        // A blank tag can't be created.
         if categories::split(&typed).is_ok()
             && ((!exact && !chosen) || (category.is_some() && chosen))
         {
@@ -206,7 +215,10 @@ impl TagEditor {
         if let Some(Suggestion::Existing { name, .. }) =
             self.highlighted().map(|i| &self.suggestions[i])
         {
-            self.input = categories::label(self.category.as_deref(), name);
+            self.input = match &self.category {
+                Some(category) => categories::label(Some(category), name),
+                None => categories::typed(name),
+            };
         }
     }
 
@@ -409,8 +421,29 @@ mod tests {
         assert_eq!(e.tags(), ["animals:cat"]);
         // But not uncategorized by typing it bare.
         assert!(!e.add("cat"));
-        typed(&mut e, &db, "a:b:c");
-        assert!(names(&e).is_empty());
+        // Nothing to create yet; every tag is listed, to pick one for it.
+        typed(&mut e, &db, "source:");
+        assert!(!names(&e).iter().any(|n| n.starts_with('+')));
+    }
+
+    #[test]
+    fn tags_with_colons_survive_editing() {
+        let mut db = db();
+        db.add_image(Path::new("/3"), &[":16:9"]).unwrap();
+        let mut e = TagEditor::from_names(["16:9", "cat"]);
+        assert_eq!(e.tags(), [":16:9", "cat"]);
+        assert!(!e.add(":16:9"), "already there");
+        assert!(e.add("aspect: 16:9"));
+        assert_eq!(e.tags(), ["aspect:16:9", "cat"]);
+
+        let mut e = TagEditor::default();
+        typed(&mut e, &db, "16");
+        assert_eq!(names(&e), ["+16", "16:9"]);
+        e.complete();
+        assert_eq!(e.input(), ":16:9", "read back as that tag, not 16 → 9");
+        typed(&mut e, &db, "16");
+        assert!(e.commit());
+        assert_eq!(e.tags(), [":16:9"]);
     }
 
     #[test]
