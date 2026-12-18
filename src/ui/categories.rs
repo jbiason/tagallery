@@ -32,6 +32,8 @@ const PALETTE: [Rgb; 10] = [
 
 /// Width of the categories column.
 const LEFT_WIDTH: f32 = 360.0;
+/// Width of the name fields in the categories column.
+const NAME_WIDTH: f32 = 130.0;
 /// Width of the category dropdowns in the tag list.
 const COMBO_WIDTH: f32 = 140.0;
 
@@ -230,87 +232,97 @@ impl CategoryDialog {
                 if categories.list().is_empty() {
                     ui.weak("No categories yet. Add one below, or type “category: tag” when tagging an image.");
                 }
-                for category in categories.list() {
-                    let id = category.id;
-                    ui.horizontal(|ui| {
-                        // Colour: picked with the button, saved on release.
-                        match self.colors.get(&id).copied().or(category.color) {
-                            Some(mut rgb) => {
-                                let picker = egui::color_picker::color_edit_button_srgb(ui, &mut rgb)
-                                    .on_hover_text("Change the colour");
-                                if picker.changed() {
-                                    self.colors.insert(id, rgb);
+                // A grid, so each part lines up in its own column: colour,
+                // name, tag count (left-aligned), actions.
+                egui::Grid::new("categories-grid")
+                    .num_columns(4)
+                    .spacing([8.0, 4.0])
+                    .show(ui, |ui| {
+                        for category in categories.list() {
+                            let id = category.id;
+                            // Colour: picked with the button, saved on release.
+                            ui.horizontal(|ui| {
+                                match self.colors.get(&id).copied().or(category.color) {
+                                    Some(mut rgb) => {
+                                        let picker =
+                                            egui::color_picker::color_edit_button_srgb(ui, &mut rgb)
+                                                .on_hover_text("Change the colour");
+                                        if picker.changed() {
+                                            self.colors.insert(id, rgb);
+                                        }
+                                        if ui.small_button("✕").on_hover_text("No colour").clicked()
+                                        {
+                                            change = Some(Change::Color(id, None));
+                                        }
+                                    }
+                                    None => {
+                                        if ui
+                                            .small_button("🎨")
+                                            .on_hover_text("Give it a colour")
+                                            .clicked()
+                                        {
+                                            change =
+                                                Some(Change::Color(id, next_color(categories)));
+                                        }
+                                    }
                                 }
-                                if ui
-                                    .small_button("✕")
-                                    .on_hover_text("No colour")
-                                    .clicked()
-                                {
-                                    change = Some(Change::Color(id, None));
-                                }
-                            }
-                            None => {
-                                if ui
-                                    .small_button("🎨")
-                                    .on_hover_text("Give it a colour")
-                                    .clicked()
-                                {
-                                    change = Some(Change::Color(id, next_color(categories)));
-                                }
-                            }
-                        }
-                        if let Some(&rgb) = self.colors.get(&id)
-                            && !pointer_down
-                            && Some(rgb) != category.color
-                        {
-                            change = Some(Change::Color(id, Some(rgb)));
-                        }
-
-                        let name = self.names.entry(id).or_insert_with(|| category.name.clone());
-                        let field = ui.add(
-                            egui::TextEdit::singleline(name)
-                                .desired_width(130.0)
-                                .text_color_opt(category.color.map(tag_look::color32)),
-                        );
-                        if field.lost_focus() && name.trim() != category.name {
-                            change = Some(Change::Rename(id, name.clone()));
-                        }
-                        let count = counts.get(&id).copied().unwrap_or(0);
-                        ui.weak(count.to_string()).on_hover_text(format!(
-                            "{count} tag{} in use",
-                            if count == 1 { "" } else { "s" }
-                        ));
-
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if self.confirm_delete == Some(id) {
-                                if ui.small_button("Keep").clicked() {
-                                    self.confirm_delete = None;
-                                }
-                                if ui
-                                    .small_button(RichText::new("Delete").color(ui.visuals().error_fg_color))
-                                    .on_hover_text("Its tags are left without a category")
-                                    .clicked()
-                                {
-                                    self.confirm_delete = None;
-                                    change = Some(Change::Delete(id));
-                                }
-                            } else if ui
-                                .small_button("🗑")
-                                .on_hover_text("Delete this category (its tags are kept)")
-                                .clicked()
+                            });
+                            if let Some(&rgb) = self.colors.get(&id)
+                                && !pointer_down
+                                && Some(rgb) != category.color
                             {
-                                self.confirm_delete = Some(id);
+                                change = Some(Change::Color(id, Some(rgb)));
                             }
-                            if ui
-                                .small_button("👁")
-                                .on_hover_text("List only its tags")
-                                .clicked()
-                            {
-                                self.show = Show::In(id);
+
+                            let name = self.names.entry(id).or_insert_with(|| category.name.clone());
+                            let field = ui.add(
+                                egui::TextEdit::singleline(name)
+                                    .desired_width(NAME_WIDTH)
+                                    .text_color_opt(category.color.map(tag_look::color32)),
+                            );
+                            if field.lost_focus() && name.trim() != category.name {
+                                change = Some(Change::Rename(id, name.clone()));
                             }
-                        });
+
+                            let count = counts.get(&id).copied().unwrap_or(0);
+                            ui.weak(count.to_string()).on_hover_text(format!(
+                                "{count} tag{} in use",
+                                if count == 1 { "" } else { "s" }
+                            ));
+
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .small_button("👁")
+                                    .on_hover_text("List only its tags")
+                                    .clicked()
+                                {
+                                    self.show = Show::In(id);
+                                }
+                                if self.confirm_delete == Some(id) {
+                                    let delete = RichText::new("Delete")
+                                        .color(ui.visuals().error_fg_color);
+                                    if ui
+                                        .small_button(delete)
+                                        .on_hover_text("Its tags are left without a category")
+                                        .clicked()
+                                    {
+                                        self.confirm_delete = None;
+                                        change = Some(Change::Delete(id));
+                                    }
+                                    if ui.small_button("Keep").clicked() {
+                                        self.confirm_delete = None;
+                                    }
+                                } else if ui
+                                    .small_button("🗑")
+                                    .on_hover_text("Delete this category (its tags are kept)")
+                                    .clicked()
+                                {
+                                    self.confirm_delete = Some(id);
+                                }
+                            });
+                            ui.end_row();
+                        }
                     });
-                }
             });
         change
     }
